@@ -59,6 +59,15 @@ to `/var/backups/listing-alerts`, keeps 14 days, and makes the files readable by
 
 Still to do: an off-site copy, for example to object storage.
 
+## Weekly game pick
+
+`listing-alerts-gamepick.timer` runs `docker compose run --rm gamepick` every Sunday at 20:00 Toronto time.
+It picks the five "Which sold for more?" pairs for the week that opens the next morning (see
+`internal/game`) and does nothing if that week is already picked. Install it like the backup timer:
+copy both units to `/etc/systemd/system`, then `systemctl enable --now listing-alerts-gamepick.timer`.
+Check a pick first with `docker compose -f deploy/prod/compose.yaml run --rm gamepick -dry-run`; its
+printout holds addresses and sold prices, so keep it on the server.
+
 ## First run (2026-11-24)
 
 - The pollers loaded 88,549 VOW and 80,120 IDX residential listings, then switched to following changes.

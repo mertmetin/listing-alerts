@@ -15,6 +15,7 @@ import (
 	"github.com/mertmetin/listing-alerts/internal/api"
 	"github.com/mertmetin/listing-alerts/internal/config"
 	"github.com/mertmetin/listing-alerts/internal/db"
+	"github.com/mertmetin/listing-alerts/internal/game"
 	"github.com/mertmetin/listing-alerts/internal/health"
 	"github.com/mertmetin/listing-alerts/internal/hub"
 	"github.com/mertmetin/listing-alerts/internal/platform"
@@ -65,6 +66,7 @@ func run() error {
 	srvAPI.UnsubSecret = []byte(os.Getenv("UNSUBSCRIBE_SECRET"))
 	srvAPI.Hub = &hub.Hub{Pool: deps.PG, Log: log}
 	srvAPI.Homes = sold.Homes{Pool: deps.PG, County: env("HOMES_COUNTY", "Ottawa")}
+	srvAPI.Game = game.Store{Pool: deps.PG, County: env("HOMES_COUNTY", "Ottawa")}
 	if u := os.Getenv("VALUATION_URL"); u != "" {
 		srvAPI.Estimator = valuation.New(strings.TrimRight(u, "/"), os.Getenv("VALUATION_API_KEY"))
 	}

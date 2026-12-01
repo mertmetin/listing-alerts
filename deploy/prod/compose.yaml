@@ -134,6 +134,19 @@ services:
     volumes: [./data/geo:/geo:ro]
     mem_limit: 256m
 
+  # Picks next week's "Which sold for more?" pairs. A one-shot job, not a
+  # service: the listing-alerts-gamepick timer runs it every Sunday evening
+  # (docker compose run --rm gamepick). The "jobs" profile keeps `up` from
+  # starting it.
+  gamepick:
+    <<: *app
+    entrypoint: ["/gamepick"]
+    profiles: [jobs]
+    restart: "no"
+    environment:
+      <<: *env
+    mem_limit: 256m
+
   # Listings that ended unsold (expired, terminated, suspended), for the
   # days-on-market research. Same code as sold-archive, SOURCE=offmarket.
   offmarket-archive:

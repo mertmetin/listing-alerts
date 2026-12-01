@@ -1,0 +1,9 @@
+[Unit]
+Description=Pick next week's "Which sold for more?" pairs
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/listing-alerts
+ExecStart=/usr/bin/docker compose -f deploy/prod/compose.yaml run --rm gamepick

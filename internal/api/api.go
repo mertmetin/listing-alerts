@@ -6,6 +6,7 @@
 //	GET    /v1/searches/{id}            read
 //	PUT    /v1/searches/{id}            replace
 //	DELETE /v1/searches/{id}            delete
+//	GET    /v1/game/current             this week of "Which sold for more?" (VOW sites)
 //
 // Every request carries "Authorization: Bearer <site key>". The key decides
 // the site; a site only ever sees its own searches. The site vouches for its
@@ -30,6 +31,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/mertmetin/listing-alerts/internal/game"
 	"github.com/mertmetin/listing-alerts/internal/hub"
 	"github.com/mertmetin/listing-alerts/internal/search"
 	"github.com/mertmetin/listing-alerts/internal/sold"
@@ -66,6 +68,11 @@ type Estimator interface {
 	Estimate(ctx context.Context, answers json.RawMessage) (int, json.RawMessage, error)
 }
 
+// Game serves the weekly "Which sold for more?" pairs (game.Store).
+type Game interface {
+	Get(ctx context.Context, week *time.Time, now time.Time) (*game.Week, error)
+}
+
 type Server struct {
 	Store Store
 	// Homes serves /v1/homes/lookup to the sites in VOWSites only: its
@@ -76,6 +83,8 @@ type Server struct {
 	// Estimator serves POST /v1/homes/estimate to VOW sites (the model is
 	// trained on sold data). nil disables it.
 	Estimator Estimator
+	// Game serves /v1/game/* to VOW sites (sold prices). nil disables it.
+	Game Game
 	// Hub serves /v1/listings/changes; nil disables it.
 	Hub Listings
 	// UnsubSecret signs unsubscribe links in emails (shared with delivery).
@@ -120,6 +129,10 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	}
 	if s.Estimator != nil {
 		mux.Handle("POST /v1/homes/estimate", s.auth("home_estimate", s.homeEstimate))
+	}
+	if s.Game != nil {
+		mux.Handle("GET /v1/game/current", s.auth("game_current", s.gameWeek))
+		mux.Handle("GET /v1/game/weeks/{week}", s.auth("game_week", s.gameWeek))
 	}
 	if len(s.UnsubSecret) > 0 {
 		mux.HandleFunc("GET /v1/unsubscribe", s.unsubscribePage)
@@ -484,4 +497,33 @@ func (s *Server) homeNeighbours(_ http.ResponseWriter, r *http.Request, site str
 		homes = []sold.Neighbour{}
 	}
 	return http.StatusOK, map[string]any{"homes": homes}
+}
+
+// gameWeek: GET /v1/game/current, GET /v1/game/weeks/2026-12-07
+//
+// One week of "Which sold for more?": five pairs with both homes' facts and
+// the answer (sold prices, list prices, days on market, full addresses).
+// The site keeps prices and house numbers from the player until their pick
+// is saved. Weeks that haven't opened yet are 404.
+func (s *Server) gameWeek(_ http.ResponseWriter, r *http.Request, site string) (int, any) {
+	if !s.VOWSites[site] {
+		return http.StatusForbidden, errBody("the game is for VOW sites only")
+	}
+	var week *time.Time
+	if v := r.PathValue("week"); v != "" {
+		w, err := time.Parse("2006-01-02", v)
+		if err != nil {
+			return http.StatusBadRequest, errBody("week must be YYYY-MM-DD")
+		}
+		week = &w
+	}
+	wk, err := s.Game.Get(r.Context(), week, time.Now())
+	if err != nil {
+		s.Log.Error("game week", "err", err)
+		return http.StatusInternalServerError, errBody("internal error")
+	}
+	if wk == nil {
+		return http.StatusNotFound, errBody("no such week")
+	}
+	return http.StatusOK, wk
 }

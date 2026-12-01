@@ -1,0 +1,11 @@
+[Unit]
+Description=Pick the game's next week every Sunday evening
+
+[Timer]
+# Sunday 8 PM: the week opens Monday, and a failed pick leaves a night to fix it.
+OnCalendar=Sun *-*-* 20:00:00 America/Toronto
+Persistent=true
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target

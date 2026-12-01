@@ -16,6 +16,7 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/mertmetin/listing-alerts/internal/game"
 	"github.com/mertmetin/listing-alerts/internal/hub"
 	"github.com/mertmetin/listing-alerts/internal/search"
 	"github.com/mertmetin/listing-alerts/internal/sold"
@@ -458,5 +459,44 @@ func TestHomeEstimate(t *testing.T) {
 	est.err = errors.New("down")
 	if code, out := call(t, srv, "POST", "/v1/homes/estimate", "k-mm", body); code != 502 || out["error"] == nil {
 		t.Fatalf("service down: %d %v", code, out)
+	}
+}
+
+type fakeGame struct{ got *time.Time }
+
+func (f *fakeGame) Get(_ context.Context, week *time.Time, _ time.Time) (*game.Week, error) {
+	f.got = week
+	if week != nil && week.Format("2006-01-02") == "2030-01-07" {
+		return nil, nil // not open yet
+	}
+	return &game.Week{Week: "2026-12-07", Pairs: []game.Pair{{Pos: 1, Level: game.Easy, Higher: "a"}}}, nil
+}
+
+func TestGameVOWOnly(t *testing.T) {
+	st := &memStore{rows: map[string]*search.Search{}, keys: map[string]string{"k-mm": "mertmetin", "k-hr": "hotrentals"}}
+	s := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), prometheus.NewRegistry())
+	g := &fakeGame{}
+	s.Game = g
+	s.VOWSites = map[string]bool{"mertmetin": true}
+	mux := http.NewServeMux()
+	s.Routes(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	if code, _ := call(t, srv, "GET", "/v1/game/current", "", ""); code != 401 {
+		t.Fatalf("no key: %d", code)
+	}
+	if code, _ := call(t, srv, "GET", "/v1/game/current", "k-hr", ""); code != 403 {
+		t.Fatalf("IDX-only site got sold prices: %d", code)
+	}
+	code, out := call(t, srv, "GET", "/v1/game/current", "k-mm", "")
+	if code != 200 || out["week"] != "2026-12-07" || g.got != nil {
+		t.Fatalf("current: %d %v", code, out)
+	}
+	if code, _ := call(t, srv, "GET", "/v1/game/weeks/next-week", "k-mm", ""); code != 400 {
+		t.Fatalf("bad week: %d", code)
+	}
+	if code, _ := call(t, srv, "GET", "/v1/game/weeks/2030-01-07", "k-mm", ""); code != 404 {
+		t.Fatalf("unopened week: %d", code)
 	}
 }

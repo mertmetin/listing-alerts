@@ -25,7 +25,7 @@ RUN export GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH}; \
     if [ -n "$SERVICE" ]; then \
       go build -p 2 -trimpath -ldflags "$LDFLAGS" -o /out/service ./cmd/${SERVICE}; \
     else \
-      for s in poller detector matcher api delivery apikey; do \
+      for s in poller detector matcher api delivery apikey gamepick; do \
         go build -p 2 -trimpath -ldflags "$LDFLAGS" -o /out/$s ./cmd/$s || exit 1; \
       done; \
     fi
