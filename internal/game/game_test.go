@@ -104,13 +104,13 @@ func TestChooseLadderAndLimits(t *testing.T) {
 	var hs []Home
 	hs = append(hs, world(t, []string{"Orleans", "Kanata", "Barrhaven"}, "Detached", 650000)...)      // band 1
 	hs = append(hs, world(t, []string{"Nepean", "Vanier", "Westboro"}, "Condo Apartment", 420000)...) // band 0
-	hs = append(hs, world(t, []string{"Stittsville", "Riverside"}, "Detached", 950000)...)            // band 3
+	hs = append(hs, world(t, []string{"Stittsville", "Riverside"}, "Semi-Detached", 950000)...)       // band 3
 	cands := Candidates(hs)
 	week := Choose(cands, map[string]bool{"Kanata-0-lo": true}, 42)
 	if len(week) != len(Ladder) {
 		t.Fatalf("picked %d pairs", len(week))
 	}
-	areas, bands, condos := map[string]bool{}, map[int]int{}, 0
+	areas, bands, types, condos := map[string]bool{}, map[int]int{}, map[string]int{}, 0
 	sawA := false
 	for i, p := range week {
 		if p.Pos != i+1 || p.Level != Ladder[i] {
@@ -132,6 +132,7 @@ func TestChooseLadderAndLimits(t *testing.T) {
 			t.Fatal("used home picked again")
 		}
 		bands[Band(hi.Price)]++
+		types[p.A.SubType]++
 		if condo(p.A.SubType) {
 			condos++
 		}
@@ -139,6 +140,11 @@ func TestChooseLadderAndLimits(t *testing.T) {
 	for b, n := range bands {
 		if n > 2 {
 			t.Fatalf("band %d has %d pairs", b, n)
+		}
+	}
+	for ty, n := range types {
+		if n > MaxPerType {
+			t.Fatalf("%s has %d pairs", ty, n)
 		}
 	}
 	if condos > 2 {
@@ -171,5 +177,23 @@ func TestMonday(t *testing.T) {
 	}
 	if got := Monday(time.Date(2026, 12, 7, 15, 0, 0, 0, time.UTC)).Format("2006-01-02"); got != "2026-12-07" {
 		t.Fatalf("Monday = %s", got)
+	}
+}
+
+func TestChooseCapsHomeType(t *testing.T) {
+	// Five areas of townhouses and two of semis: only two townhouse pairs fit.
+	var hs []Home
+	hs = append(hs, world(t, []string{"Orleans", "Kanata", "Barrhaven", "Riverside", "Findlay Creek"}, "Att/Row/Townhouse", 450000)...)
+	hs = append(hs, world(t, []string{"Nepean", "Vanier"}, "Semi-Detached", 680000)...)
+	hs = append(hs, world(t, []string{"Stittsville"}, "Detached", 950000)...)
+	week := Choose(Candidates(hs), nil, 3)
+	n := 0
+	for _, p := range week {
+		if p.A.SubType == "Att/Row/Townhouse" {
+			n++
+		}
+	}
+	if n > MaxPerType || len(week) != len(Ladder) {
+		t.Fatalf("%d townhouse pairs in %d", n, len(week))
 	}
 }

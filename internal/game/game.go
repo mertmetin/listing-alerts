@@ -180,7 +180,8 @@ func fair(x, y Home) (Pair, bool) {
 }
 
 // Choose picks the week's pairs from the candidates, following Ladder:
-// every pair in a different area (district), at most two condo pairs and
+// every pair in a different area (district), at most two pairs of one home
+// type (MaxPerType), at most two condo pairs and
 // at most two pairs in one price band, no home in used or used twice.
 // Sides are shuffled so the higher home isn't always B. The same seed and
 // candidates give the same week. It returns fewer pairs than the ladder
@@ -202,6 +203,7 @@ func Choose(cands []Pair, used map[string]bool, seed int64) []Pair {
 	areas := map[string]bool{}
 	bands := map[int]int{}
 	condos := 0
+	types := map[string]int{}
 	var week []Pair
 	for _, lvl := range Ladder {
 		for _, p := range byLevel[lvl] {
@@ -209,12 +211,13 @@ func Choose(cands []Pair, used map[string]bool, seed int64) []Pair {
 				continue
 			}
 			band := Band(p.B.Price)
-			if bands[band] >= 2 || (condo(p.A.SubType) && condos >= 2) {
+			if bands[band] >= 2 || types[p.A.SubType] >= MaxPerType || (condo(p.A.SubType) && condos >= 2) {
 				continue
 			}
 			taken[p.A.Key], taken[p.B.Key] = true, true
 			areas[p.A.Area] = true
 			bands[band]++
+			types[p.A.SubType]++
 			if condo(p.A.SubType) {
 				condos++
 			}
@@ -228,6 +231,10 @@ func Choose(cands []Pair, used map[string]bool, seed int64) []Pair {
 	}
 	return week
 }
+
+// MaxPerType is how many pairs of one home type a week may hold, so a week
+// isn't four townhouse pairs.
+const MaxPerType = 2
 
 // Band is a price band: under $500K, $500–700K, $700–900K, $900K and up.
 func Band(price float64) int {
