@@ -181,6 +181,8 @@ services:
     environment:
       <<: *env
       UNSUBSCRIBE_SECRET: ${UNSUBSCRIBE_SECRET:?missing}
+      # Sites allowed sold data (VOW): each must keep it behind registration + password login.
+      VOW_SITES: ${VOW_SITES:-mertmetin}
       # The ottawa-home-value API (its own container on this network, run from
       # /opt/ottawa-home-value). Empty key = estimates off.
       VALUATION_URL: ${VALUATION_URL:-http://ohv-api:8000}
