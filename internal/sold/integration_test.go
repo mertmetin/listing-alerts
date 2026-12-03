@@ -360,4 +360,8 @@ func TestSoldFeedSeq(t *testing.T) {
 	if got[0].ContractDate == nil || *got[0].ContractDate != "2025-05-01" || got[0].Record["ListingKey"] != "F2" {
 		t.Fatalf("sale = %+v", got[0])
 	}
+	byKey, err := s.Get(ctx, []string{"F1", "F2", "NOPE"})
+	if err != nil || len(byKey) != 2 || *byKey["F2"].ClosePrice != 710000 {
+		t.Fatalf("get = %+v, %v", byKey, err)
+	}
 }

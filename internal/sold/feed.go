@@ -59,3 +59,34 @@ func (s Sales) Changes(ctx context.Context, after int64, limit int) ([]Sale, err
 	}
 	return out, rows.Err()
 }
+
+// Get returns the archived sales among keys (at most 100), keyed by
+// listing key. A key that isn't in the archive is simply absent.
+func (s Sales) Get(ctx context.Context, keys []string) (map[string]Sale, error) {
+	out := map[string]Sale{}
+	if len(keys) == 0 {
+		return out, nil
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT seq, listing_key, county, mls_status, close_price::float8, contract_date::text, close_date::text,
+		       modified_at, lat, lng, record
+		  FROM sold_listings WHERE listing_key = ANY($1)`, keys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var x Sale
+		var rec []byte
+		if err := rows.Scan(&x.Seq, &x.Key, &x.County, &x.MlsStatus, &x.ClosePrice, &x.ContractDate, &x.CloseDate,
+			&x.ModifiedAt, &x.Lat, &x.Lng, &rec); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(rec, &x.Record)
+		for _, f := range valuationOnly {
+			delete(x.Record, f)
+		}
+		out[x.Key] = x
+	}
+	return out, rows.Err()
+}

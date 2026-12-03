@@ -8,6 +8,7 @@
 //	DELETE /v1/searches/{id}            delete
 //	GET    /v1/game/current             this week of "Which sold for more?" (VOW sites)
 //	GET    /v1/sold/changes?after=<seq> the sold archive as a feed (VOW sites)
+//	GET    /v1/sold?keys=X1,X2          sales of these listings, if they sold (VOW sites)
 //
 // Every request carries "Authorization: Bearer <site key>". The key decides
 // the site; a site only ever sees its own searches. The site vouches for its
@@ -72,6 +73,7 @@ type Estimator interface {
 // Sales is the sold archive as a feed (sold.Sales).
 type Sales interface {
 	Changes(ctx context.Context, after int64, limit int) ([]sold.Sale, error)
+	Get(ctx context.Context, keys []string) (map[string]sold.Sale, error)
 }
 
 // Game serves the weekly "Which sold for more?" pairs (game.Store).
@@ -144,6 +146,7 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	}
 	if s.Sold != nil {
 		mux.Handle("GET /v1/sold/changes", s.auth("sold_changes", s.soldChanges))
+		mux.Handle("GET /v1/sold", s.auth("sold_get", s.soldGet))
 	}
 	if len(s.UnsubSecret) > 0 {
 		mux.HandleFunc("GET /v1/unsubscribe", s.unsubscribePage)
@@ -367,6 +370,36 @@ func (s *Server) soldChanges(_ http.ResponseWriter, r *http.Request, site string
 		next = rows[n-1].Seq
 	}
 	return http.StatusOK, map[string]any{"sold": rows, "next": next, "more": len(rows) == limit}
+}
+
+// soldGet: GET /v1/sold?keys=X1,X2 (at most 100)
+//
+// For a VOW site's signed-in client whose saved homes left the market: which
+// of them sold, for how much and when. {"sold": {"X1": {...}}}; keys that
+// didn't sell (or aren't in the archive) are left out.
+func (s *Server) soldGet(_ http.ResponseWriter, r *http.Request, site string) (int, any) {
+	if !s.VOWSites[site] {
+		return http.StatusForbidden, errBody("sold data is for VOW sites only")
+	}
+	var keys []string
+	for _, k := range strings.Split(r.URL.Query().Get("keys"), ",") {
+		if k = strings.ToUpper(strings.TrimSpace(k)); k == "" {
+			continue
+		}
+		if !listingKeyRe.MatchString(k) {
+			return http.StatusBadRequest, errBody("keys must be listing keys like X12345678")
+		}
+		keys = append(keys, k)
+	}
+	if len(keys) == 0 || len(keys) > 100 {
+		return http.StatusBadRequest, errBody("give 1 to 100 keys")
+	}
+	got, err := s.Sold.Get(r.Context(), keys)
+	if err != nil {
+		s.Log.Error("sold get", "err", err)
+		return http.StatusInternalServerError, errBody("internal error")
+	}
+	return http.StatusOK, map[string]any{"sold": got}
 }
 
 func (s *Server) list(_ http.ResponseWriter, r *http.Request, site string) (int, any) {

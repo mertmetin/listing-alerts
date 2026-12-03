@@ -501,7 +501,16 @@ func TestGameVOWOnly(t *testing.T) {
 	}
 }
 
-type fakeSales struct{ after int64 }
+type fakeSales struct {
+	after int64
+	keys  []string
+}
+
+func (f *fakeSales) Get(_ context.Context, keys []string) (map[string]sold.Sale, error) {
+	f.keys = keys
+	p := 700000.0
+	return map[string]sold.Sale{"X1": {Key: "X1", MlsStatus: "Sold", ClosePrice: &p}}, nil
+}
 
 func (f *fakeSales) Changes(_ context.Context, after int64, limit int) ([]sold.Sale, error) {
 	f.after = after
@@ -544,5 +553,32 @@ func TestSoldChangesVOWOnly(t *testing.T) {
 	code, out = call(t, srv, "GET", "/v1/sold/changes?after=42", "k-hs", "")
 	if code != 200 || out["more"] != false || out["next"] != 44.0 {
 		t.Fatalf("last page: %d %v", code, out)
+	}
+}
+
+func TestSoldGetVOWOnly(t *testing.T) {
+	st := &memStore{rows: map[string]*search.Search{}, keys: map[string]string{"k-mm": "mertmetin", "k-hr": "hotrentals"}}
+	s := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), prometheus.NewRegistry())
+	sales := &fakeSales{}
+	s.Sold = sales
+	s.VOWSites = map[string]bool{"mertmetin": true}
+	mux := http.NewServeMux()
+	s.Routes(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	if code, _ := call(t, srv, "GET", "/v1/sold?keys=X1", "k-hr", ""); code != 403 {
+		t.Fatalf("IDX-only site got sold data: %d", code)
+	}
+	if code, _ := call(t, srv, "GET", "/v1/sold", "k-mm", ""); code != 400 {
+		t.Fatalf("no keys: %d", code)
+	}
+	if code, _ := call(t, srv, "GET", "/v1/sold?keys=X1,%27%3Bdrop", "k-mm", ""); code != 400 {
+		t.Fatalf("bad key: %d", code)
+	}
+	code, out := call(t, srv, "GET", "/v1/sold?keys=x1,%20X2,", "k-mm", "")
+	got, _ := out["sold"].(map[string]any)
+	if code != 200 || got["X1"] == nil || len(got) != 1 || strings.Join(sales.keys, ",") != "X1,X2" {
+		t.Fatalf("get: %d %v %v", code, out, sales.keys)
 	}
 }
