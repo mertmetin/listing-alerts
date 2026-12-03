@@ -329,3 +329,35 @@ func TestLookupUnsold(t *testing.T) {
 		t.Fatal("lookup facts leaked a price")
 	}
 }
+
+func TestSoldFeedSeq(t *testing.T) {
+	ctx := context.Background()
+	pool := isolated(t)
+	a := &Archive{Pool: pool, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: time.Now, Feed: &pages{p: []reso.Page{
+		{Records: []map[string]any{sale("F1", "2026-11-01T00:00:00Z", 500000), sale("F2", "2026-11-01T00:00:00Z", 700000)}, More: true},
+		// A stale re-read of F1 (no change, no new seq), then a correction of F2.
+		{Records: []map[string]any{sale("F1", "2026-10-01T00:00:00Z", 1)}, More: true},
+		{Records: []map[string]any{sale("F2", "2026-11-03T00:00:00Z", 710000)}},
+	}}}
+	if _, err := a.Step(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s := Sales{Pool: pool}
+	first, err := s.Changes(ctx, 0, 10)
+	if err != nil || len(first) != 2 {
+		t.Fatalf("first = %+v, %v", first, err)
+	}
+	mark := first[1].Seq
+	for i := 0; i < 2; i++ {
+		if _, err := a.Step(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.Changes(ctx, mark, 10)
+	if err != nil || len(got) != 1 || got[0].Key != "F2" || *got[0].ClosePrice != 710000 || got[0].Seq <= mark {
+		t.Fatalf("after %d = %+v, %v", mark, got, err)
+	}
+	if got[0].ContractDate == nil || *got[0].ContractDate != "2025-05-01" || got[0].Record["ListingKey"] != "F2" {
+		t.Fatalf("sale = %+v", got[0])
+	}
+}

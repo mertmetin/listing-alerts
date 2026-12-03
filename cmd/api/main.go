@@ -67,6 +67,7 @@ func run() error {
 	srvAPI.Hub = &hub.Hub{Pool: deps.PG, Log: log}
 	srvAPI.Homes = sold.Homes{Pool: deps.PG, County: env("HOMES_COUNTY", "Ottawa")}
 	srvAPI.Game = game.Store{Pool: deps.PG, County: env("HOMES_COUNTY", "Ottawa")}
+	srvAPI.Sold = sold.Sales{Pool: deps.PG}
 	if u := os.Getenv("VALUATION_URL"); u != "" {
 		srvAPI.Estimator = valuation.New(strings.TrimRight(u, "/"), os.Getenv("VALUATION_API_KEY"))
 	}

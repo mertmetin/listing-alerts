@@ -500,3 +500,49 @@ func TestGameVOWOnly(t *testing.T) {
 		t.Fatalf("unopened week: %d", code)
 	}
 }
+
+type fakeSales struct{ after int64 }
+
+func (f *fakeSales) Changes(_ context.Context, after int64, limit int) ([]sold.Sale, error) {
+	f.after = after
+	p := 650000.0
+	out := []sold.Sale{{Seq: after + 1, Key: "S1", MlsStatus: "Sold", ClosePrice: &p}, {Seq: after + 2, Key: "S2", MlsStatus: "Sold", ClosePrice: &p}}
+	if limit < len(out) {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func TestSoldChangesVOWOnly(t *testing.T) {
+	st := &memStore{rows: map[string]*search.Search{}, keys: map[string]string{"k-hs": "homestock", "k-hr": "hotrentals"}}
+	s := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), prometheus.NewRegistry())
+	sales := &fakeSales{}
+	s.Sold = sales
+	s.VOWSites = map[string]bool{"homestock": true}
+	mux := http.NewServeMux()
+	s.Routes(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	if code, _ := call(t, srv, "GET", "/v1/sold/changes", "", ""); code != 401 {
+		t.Fatalf("no key: %d", code)
+	}
+	if code, _ := call(t, srv, "GET", "/v1/sold/changes", "k-hr", ""); code != 403 {
+		t.Fatalf("IDX-only site got sold data: %d", code)
+	}
+	if code, _ := call(t, srv, "GET", "/v1/sold/changes?after=-1", "k-hs", ""); code != 400 {
+		t.Fatalf("negative after: %d", code)
+	}
+	if code, _ := call(t, srv, "GET", "/v1/sold/changes?limit=5000", "k-hs", ""); code != 400 {
+		t.Fatalf("limit too big: %d", code)
+	}
+	code, out := call(t, srv, "GET", "/v1/sold/changes?after=40&limit=2", "k-hs", "")
+	rows, _ := out["sold"].([]any)
+	if code != 200 || len(rows) != 2 || out["next"] != 42.0 || out["more"] != true || sales.after != 40 {
+		t.Fatalf("page: %d %v", code, out)
+	}
+	code, out = call(t, srv, "GET", "/v1/sold/changes?after=42", "k-hs", "")
+	if code != 200 || out["more"] != false || out["next"] != 44.0 {
+		t.Fatalf("last page: %d %v", code, out)
+	}
+}

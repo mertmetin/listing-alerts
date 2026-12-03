@@ -7,6 +7,7 @@
 //	PUT    /v1/searches/{id}            replace
 //	DELETE /v1/searches/{id}            delete
 //	GET    /v1/game/current             this week of "Which sold for more?" (VOW sites)
+//	GET    /v1/sold/changes?after=<seq> the sold archive as a feed (VOW sites)
 //
 // Every request carries "Authorization: Bearer <site key>". The key decides
 // the site; a site only ever sees its own searches. The site vouches for its
@@ -68,6 +69,11 @@ type Estimator interface {
 	Estimate(ctx context.Context, answers json.RawMessage) (int, json.RawMessage, error)
 }
 
+// Sales is the sold archive as a feed (sold.Sales).
+type Sales interface {
+	Changes(ctx context.Context, after int64, limit int) ([]sold.Sale, error)
+}
+
 // Game serves the weekly "Which sold for more?" pairs (game.Store).
 type Game interface {
 	Get(ctx context.Context, week *time.Time, now time.Time) (*game.Week, error)
@@ -85,6 +91,8 @@ type Server struct {
 	Estimator Estimator
 	// Game serves /v1/game/* to VOW sites (sold prices). nil disables it.
 	Game Game
+	// Sold serves /v1/sold/changes to VOW sites. nil disables it.
+	Sold Sales
 	// Hub serves /v1/listings/changes; nil disables it.
 	Hub Listings
 	// UnsubSecret signs unsubscribe links in emails (shared with delivery).
@@ -133,6 +141,9 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	if s.Game != nil {
 		mux.Handle("GET /v1/game/current", s.auth("game_current", s.gameWeek))
 		mux.Handle("GET /v1/game/weeks/{week}", s.auth("game_week", s.gameWeek))
+	}
+	if s.Sold != nil {
+		mux.Handle("GET /v1/sold/changes", s.auth("sold_changes", s.soldChanges))
 	}
 	if len(s.UnsubSecret) > 0 {
 		mux.HandleFunc("GET /v1/unsubscribe", s.unsubscribePage)
@@ -324,6 +335,38 @@ func (s *Server) listingChanges(_ http.ResponseWriter, r *http.Request, _ string
 		next = rows[n-1].Seq
 	}
 	return http.StatusOK, map[string]any{"listings": rows, "next": next, "more": len(rows) == limit}
+}
+
+// soldChanges: GET /v1/sold/changes?after=<seq>&limit=<n>
+//
+// The sold archive (closed sales with price and dates) as a feed, for VOW
+// sites that show sold data to registered, signed-in clients. Same paging as
+// /v1/listings/changes: keep "next" and ask again while "more" is true.
+func (s *Server) soldChanges(_ http.ResponseWriter, r *http.Request, site string) (int, any) {
+	if !s.VOWSites[site] {
+		return http.StatusForbidden, errBody("sold data is for VOW sites only")
+	}
+	q := r.URL.Query()
+	after, err := strconv.ParseInt(q.Get("after"), 10, 64)
+	if q.Get("after") != "" && (err != nil || after < 0) {
+		return http.StatusBadRequest, errBody("after must be a non-negative number")
+	}
+	limit := 500
+	if v := q.Get("limit"); v != "" {
+		if limit, err = strconv.Atoi(v); err != nil || limit < 1 || limit > 1000 {
+			return http.StatusBadRequest, errBody("limit must be 1 to 1000")
+		}
+	}
+	rows, err := s.Sold.Changes(r.Context(), after, limit)
+	if err != nil {
+		s.Log.Error("sold changes", "err", err)
+		return http.StatusInternalServerError, errBody("internal error")
+	}
+	next := after
+	if n := len(rows); n > 0 {
+		next = rows[n-1].Seq
+	}
+	return http.StatusOK, map[string]any{"sold": rows, "next": next, "more": len(rows) == limit}
 }
 
 func (s *Server) list(_ http.ResponseWriter, r *http.Request, site string) (int, any) {
