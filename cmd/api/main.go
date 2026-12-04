@@ -19,9 +19,11 @@ import (
 	"github.com/mertmetin/listing-alerts/internal/health"
 	"github.com/mertmetin/listing-alerts/internal/hub"
 	"github.com/mertmetin/listing-alerts/internal/platform"
+	"github.com/mertmetin/listing-alerts/internal/reso"
 	"github.com/mertmetin/listing-alerts/internal/search"
 	"github.com/mertmetin/listing-alerts/internal/sold"
 	"github.com/mertmetin/listing-alerts/internal/valuation"
+	"github.com/mertmetin/listing-alerts/internal/vow"
 )
 
 func main() {
@@ -68,6 +70,17 @@ func run() error {
 	srvAPI.Homes = sold.Homes{Pool: deps.PG, County: env("HOMES_COUNTY", "Ottawa")}
 	srvAPI.Game = game.Store{Pool: deps.PG, County: env("HOMES_COUNTY", "Ottawa")}
 	srvAPI.Sold = sold.Sales{Pool: deps.PG}
+	// The market reports' questions, from the VOW mirror (poller SOURCE=vowmirror).
+	srvAPI.VOW = vow.Store{Pool: deps.PG}
+	if token := os.Getenv("PROPTX_VOW_TOKEN"); token != "" {
+		client := reso.New(env("RESO_URL", "https://query.ampre.ca/odata"), token)
+		if ua := os.Getenv("RESO_USER_AGENT"); ua != "" {
+			client.WithUserAgent(ua)
+		}
+		srvAPI.Photos = vow.Photos{Client: client}
+	} else {
+		log.Warn("PROPTX_VOW_TOKEN not set: /v1/vow/photos disabled")
+	}
 	if u := os.Getenv("VALUATION_URL"); u != "" {
 		srvAPI.Estimator = valuation.New(strings.TrimRight(u, "/"), os.Getenv("VALUATION_API_KEY"))
 	}

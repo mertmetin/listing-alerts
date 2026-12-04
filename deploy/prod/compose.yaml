@@ -161,6 +161,17 @@ services:
     volumes: [./data/geo:/geo:ro]
     mem_limit: 256m
 
+  # VOW mirror for the market reports: every Ottawa listing in the VOW feed,
+  # any status, then changes every 2 minutes (POST /v1/vow/search reads it).
+  vow-mirror:
+    <<: *app
+    entrypoint: ["/poller"]
+    environment:
+      <<: *env
+      SOURCE: vowmirror
+      PROPTX_VOW_TOKEN: ${PROPTX_VOW_TOKEN:?missing}
+    mem_limit: 256m
+
   detector:
     <<: *app
     entrypoint: ["/detector"]
@@ -183,6 +194,8 @@ services:
       UNSUBSCRIBE_SECRET: ${UNSUBSCRIBE_SECRET:?missing}
       # Sites allowed sold data (VOW): each must keep it behind registration + password login.
       VOW_SITES: ${VOW_SITES:-mertmetin}
+      # Main photos for the market reports (POST /v1/vow/photos) are asked of PropTx.
+      PROPTX_VOW_TOKEN: ${PROPTX_VOW_TOKEN:?missing}
       # The ottawa-home-value API (its own container on this network, run from
       # /opt/ottawa-home-value). Empty key = estimates off.
       VALUATION_URL: ${VALUATION_URL:-http://ohv-api:8000}
