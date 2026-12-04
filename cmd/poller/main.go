@@ -7,6 +7,8 @@
 //	               sale in SOLD_AREA since SOLD_SINCE, then new sales; no events
 //	SOURCE=offmarket  the same for listings that ended unsold (expired, terminated,
 //	               suspended) listed since SOLD_SINCE; no events
+//	SOURCE=vowmirror  every listing of the VOW feed in VOW_MIRROR_AREA, any status,
+//	               for the market reports (POST /v1/vow/search); no events
 //
 // Run one replica per source: a source's cursor has a single writer. Scaling
 // happens downstream, where listing.changes partitions fan out to workers.
@@ -36,6 +38,7 @@ import (
 	"github.com/mertmetin/listing-alerts/internal/recorder"
 	"github.com/mertmetin/listing-alerts/internal/reso"
 	"github.com/mertmetin/listing-alerts/internal/sold"
+	"github.com/mertmetin/listing-alerts/internal/vow"
 )
 
 const (
@@ -186,6 +189,29 @@ func run() error {
 			a.Geo = g
 		}
 		loop = a.Run
+	case "vowmirror":
+		// The VOW mirror for the market reports: every listing in VOW_MIRROR_AREA,
+		// in any status, then every change. Writes vow_listings only (no events).
+		token := os.Getenv("PROPTX_VOW_TOKEN")
+		if token == "" {
+			return errors.New("PROPTX_VOW_TOKEN is not set")
+		}
+		client := reso.New(env("RESO_URL", "https://query.ampre.ca/odata"), token)
+		if ua := os.Getenv("RESO_USER_AGENT"); ua != "" {
+			client.WithUserAgent(ua)
+		}
+		m := &vow.Mirror{
+			Pool: deps.PG, Log: log, Now: time.Now, Interval: duration("POLL_INTERVAL", 2*time.Minute),
+			ReconcileEvery: duration("RECONCILE_EVERY", time.Hour),
+			Feed: &reso.Source{
+				Client:   client,
+				Scope:    env("VOW_MIRROR_AREA", "CountyOrParish eq 'Ottawa'"),
+				Select:   vow.Fields,
+				PageSize: intEnv("PAGE_SIZE", 1000),
+				Overlap:  10 * time.Minute,
+			},
+		}
+		loop = m.Run
 	case event.SourceOffMLS:
 		var paths []string
 		for _, p := range strings.Split(os.Getenv("OFFMLS_FILES"), ",") {
@@ -202,7 +228,7 @@ func run() error {
 		}
 		loop = p.Run
 	default:
-		return fmt.Errorf("SOURCE must be vow, idx, offmls, sold or offmarket, got %q", source)
+		return fmt.Errorf("SOURCE must be vow, idx, offmls, sold, offmarket or vowmirror, got %q", source)
 	}
 
 	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: platform.OpsMux(checks, reg), ReadHeaderTimeout: 5 * time.Second}

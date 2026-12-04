@@ -21,6 +21,7 @@ import (
 	"github.com/mertmetin/listing-alerts/internal/search"
 	"github.com/mertmetin/listing-alerts/internal/sold"
 	"github.com/mertmetin/listing-alerts/internal/unsub"
+	"github.com/mertmetin/listing-alerts/internal/vow"
 )
 
 type memStore struct {
@@ -580,5 +581,66 @@ func TestSoldGetVOWOnly(t *testing.T) {
 	got, _ := out["sold"].(map[string]any)
 	if code != 200 || got["X1"] == nil || len(got) != 1 || strings.Join(sales.keys, ",") != "X1,X2" {
 		t.Fatalf("get: %d %v %v", code, out, sales.keys)
+	}
+}
+
+type fakeVOW struct {
+	ready bool
+	q     vow.Query
+}
+
+func (f *fakeVOW) Ready(context.Context) (bool, error) { return f.ready, nil }
+
+func (f *fakeVOW) Search(_ context.Context, q vow.Query) ([]map[string]any, bool, error) {
+	f.q = q
+	return []map[string]any{{"ListingKey": "X1", "ClosePrice": 700000.0}}, false, nil
+}
+
+func (f *fakeVOW) Main(_ context.Context, keys []string) (map[string]string, error) {
+	return map[string]string{keys[0]: "https://img/1"}, nil
+}
+
+func TestVOWSearchVOWOnly(t *testing.T) {
+	st := &memStore{rows: map[string]*search.Search{}, keys: map[string]string{"k-mm": "mertmetin", "k-hr": "hotrentals"}}
+	s := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), prometheus.NewRegistry())
+	v := &fakeVOW{}
+	s.VOW, s.Photos = v, v
+	s.VOWSites = map[string]bool{"mertmetin": true}
+	mux := http.NewServeMux()
+	s.Routes(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	q := `{"streets":["Bank"],"county":"Ottawa","status":"Closed","transaction":"For Sale","closed_since":"2026-06-01","order":"CloseDate desc"}`
+	if code, _ := call(t, srv, "POST", "/v1/vow/search", "", q); code != 401 {
+		t.Fatalf("no key: %d", code)
+	}
+	if code, _ := call(t, srv, "POST", "/v1/vow/search", "k-hr", q); code != 403 {
+		t.Fatalf("IDX-only site got VOW data: %d", code)
+	}
+	if code, _ := call(t, srv, "POST", "/v1/vow/photos", "k-hr", `{"keys":["X1"]}`); code != 403 {
+		t.Fatalf("IDX-only site got VOW photos: %d", code)
+	}
+	if code, _ := call(t, srv, "POST", "/v1/vow/search", "k-mm", `{}`); code != 400 {
+		t.Fatalf("empty question: %d", code)
+	}
+	if code, _ := call(t, srv, "POST", "/v1/vow/search", "k-mm", `{"streets":["Bank"],"where":"1=1"}`); code != 400 {
+		t.Fatalf("unknown field: %d", code)
+	}
+	if code, _ := call(t, srv, "POST", "/v1/vow/search", "k-mm", q); code != 503 {
+		t.Fatalf("mirror still filling: %d", code)
+	}
+	v.ready = true
+	code, out := call(t, srv, "POST", "/v1/vow/search", "k-mm", q)
+	rows, _ := out["listings"].([]any)
+	if code != 200 || len(rows) != 1 || out["truncated"] != false || v.q.Streets[0] != "Bank" || v.q.ClosedSince != "2026-06-01" {
+		t.Fatalf("search: %d %v %+v", code, out, v.q)
+	}
+	if code, _ := call(t, srv, "POST", "/v1/vow/photos", "k-mm", `{"keys":["X1\u0027 or 1 eq 1"]}`); code != 400 {
+		t.Fatalf("bad key: %d", code)
+	}
+	code, out = call(t, srv, "POST", "/v1/vow/photos", "k-mm", `{"keys":["X1"]}`)
+	if p, _ := out["photos"].(map[string]any); code != 200 || p["X1"] != "https://img/1" {
+		t.Fatalf("photos: %d %v", code, out)
 	}
 }

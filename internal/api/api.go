@@ -95,6 +95,10 @@ type Server struct {
 	Game Game
 	// Sold serves /v1/sold/changes to VOW sites. nil disables it.
 	Sold Sales
+	// VOW answers /v1/vow/search from the VOW mirror (the market reports'
+	// questions); Photos answers /v1/vow/photos. nil disables each.
+	VOW    VOWSearch
+	Photos VOWPhotos
 	// Hub serves /v1/listings/changes; nil disables it.
 	Hub Listings
 	// UnsubSecret signs unsubscribe links in emails (shared with delivery).
@@ -147,6 +151,12 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	if s.Sold != nil {
 		mux.Handle("GET /v1/sold/changes", s.auth("sold_changes", s.soldChanges))
 		mux.Handle("GET /v1/sold", s.auth("sold_get", s.soldGet))
+	}
+	if s.VOW != nil {
+		mux.Handle("POST /v1/vow/search", s.auth("vow_search", s.vowSearch))
+	}
+	if s.Photos != nil {
+		mux.Handle("POST /v1/vow/photos", s.auth("vow_photos", s.vowPhotos))
 	}
 	if len(s.UnsubSecret) > 0 {
 		mux.HandleFunc("GET /v1/unsubscribe", s.unsubscribePage)
