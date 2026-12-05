@@ -90,3 +90,88 @@ func (s Sales) Get(ctx context.Context, keys []string) (map[string]Sale, error) 
 	}
 	return out, rows.Err()
 }
+
+// OffMarket is one for-sale listing that ended without selling (expired,
+// terminated or suspended), as the off-market feed serves it to VOW sites.
+type OffMarket struct {
+	Seq               int64          `json:"seq"`
+	Key               string         `json:"key"`
+	County            string         `json:"county"`
+	StandardStatus    string         `json:"standard_status"` // Expired, Cancelled, Withdrawn
+	MlsStatus         string         `json:"mls_status"`      // Expired, Terminated, Suspended
+	ListPrice         *float64       `json:"list_price"`
+	OriginalListPrice *float64       `json:"original_list_price"`
+	ListDate          *string        `json:"list_date"`       // YYYY-MM-DD
+	OffMarketDate     *string        `json:"off_market_date"` // YYYY-MM-DD
+	DaysOnMarket      *int           `json:"days_on_market"`
+	ModifiedAt        time.Time      `json:"modified_at"`
+	Lat               *float64       `json:"lat"`
+	Lng               *float64       `json:"lng"`
+	Record            map[string]any `json:"record"`
+}
+
+// OffMarketChanges returns off-market listings with seq > after, oldest change first.
+func (s Sales) OffMarketChanges(ctx context.Context, after int64, limit int) ([]OffMarket, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT seq, listing_key, county, standard_status, mls_status, list_price::float8, original_list_price::float8,
+		       list_date::text, off_market_date::text, days_on_market, modified_at, lat, lng, record
+		  FROM offmarket_listings WHERE seq > $1 ORDER BY seq LIMIT $2`, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []OffMarket{}
+	for rows.Next() {
+		var x OffMarket
+		var rec []byte
+		if err := rows.Scan(&x.Seq, &x.Key, &x.County, &x.StandardStatus, &x.MlsStatus, &x.ListPrice, &x.OriginalListPrice,
+			&x.ListDate, &x.OffMarketDate, &x.DaysOnMarket, &x.ModifiedAt, &x.Lat, &x.Lng, &rec); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(rec, &x.Record)
+		for _, f := range valuationOnly {
+			delete(x.Record, f)
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
+// HistorySource is the feed whose status and price changes listing_history
+// keeps (ingest.HistorySource): VOW, the only one with the full lifecycle.
+const HistorySource = "vow"
+
+// Event is one status or price change of a listing, as the VOW poller saw it.
+type Event struct {
+	Seq            int64     `json:"seq"`
+	Key            string    `json:"key"`
+	At             time.Time `json:"at"` // the record's ModificationTimestamp
+	StandardStatus string    `json:"standard_status"`
+	MlsStatus      string    `json:"mls_status"`
+	ListPrice      *float64  `json:"list_price"`
+}
+
+// HistoryChanges returns listing-history rows with seq > after, oldest first.
+// Only for-sale listings: a row whose listing is known to be a lease is left out.
+func (s Sales) HistoryChanges(ctx context.Context, after int64, limit int) ([]Event, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT h.seq, h.listing_key, h.at, h.standard_status, h.mls_status, h.list_price::float8
+		  FROM listing_history h
+		  LEFT JOIN source_listings l ON l.source = h.source AND l.listing_key = h.listing_key
+		 WHERE h.seq > $1 AND h.source = $2
+		   AND COALESCE(l.listing->>'transaction_type', 'For Sale') = 'For Sale'
+		 ORDER BY h.seq LIMIT $3`, after, HistorySource, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Event{}
+	for rows.Next() {
+		var x Event
+		if err := rows.Scan(&x.Seq, &x.Key, &x.At, &x.StandardStatus, &x.MlsStatus, &x.ListPrice); err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}

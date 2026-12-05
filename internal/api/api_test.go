@@ -523,6 +523,63 @@ func (f *fakeSales) Changes(_ context.Context, after int64, limit int) ([]sold.S
 	return out, nil
 }
 
+func (f *fakeSales) OffMarketChanges(_ context.Context, after int64, limit int) ([]sold.OffMarket, error) {
+	f.after = after
+	p := 599000.0
+	out := []sold.OffMarket{{Seq: after + 1, Key: "T1", MlsStatus: "Terminated", ListPrice: &p}, {Seq: after + 2, Key: "E1", MlsStatus: "Expired", ListPrice: &p}}
+	if limit < len(out) {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (f *fakeSales) HistoryChanges(_ context.Context, after int64, limit int) ([]sold.Event, error) {
+	f.after = after
+	p := 589000.0
+	out := []sold.Event{{Seq: after + 1, Key: "T1", MlsStatus: "Price Change", ListPrice: &p}, {Seq: after + 2, Key: "T1", MlsStatus: "Terminated", ListPrice: &p}}
+	if limit < len(out) {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func TestOffMarketAndHistoryFeedsVOWOnly(t *testing.T) {
+	st := &memStore{rows: map[string]*search.Search{}, keys: map[string]string{"k-hs": "homestock", "k-hr": "hotrentals"}}
+	s := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), prometheus.NewRegistry())
+	sales := &fakeSales{}
+	s.Sold = sales
+	s.VOWSites = map[string]bool{"homestock": true}
+	mux := http.NewServeMux()
+	s.Routes(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	for _, feed := range []string{"offmarket", "history"} {
+		path := "/v1/" + feed + "/changes"
+		if code, _ := call(t, srv, "GET", path, "", ""); code != 401 {
+			t.Fatalf("%s no key: %d", feed, code)
+		}
+		if code, _ := call(t, srv, "GET", path, "k-hr", ""); code != 403 {
+			t.Fatalf("IDX-only site got %s data: %d", feed, code)
+		}
+		if code, _ := call(t, srv, "GET", path+"?after=x", "k-hs", ""); code != 400 {
+			t.Fatalf("%s bad after: %d", feed, code)
+		}
+		if code, _ := call(t, srv, "GET", path+"?limit=0", "k-hs", ""); code != 400 {
+			t.Fatalf("%s bad limit: %d", feed, code)
+		}
+		code, out := call(t, srv, "GET", path+"?after=7&limit=2", "k-hs", "")
+		rows, _ := out[feed].([]any)
+		if code != 200 || len(rows) != 2 || out["next"] != 9.0 || out["more"] != true || sales.after != 7 {
+			t.Fatalf("%s page: %d %v", feed, code, out)
+		}
+		code, out = call(t, srv, "GET", path+"?after=9", "k-hs", "")
+		if code != 200 || out["more"] != false || out["next"] != 11.0 {
+			t.Fatalf("%s last page: %d %v", feed, code, out)
+		}
+	}
+}
+
 func TestSoldChangesVOWOnly(t *testing.T) {
 	st := &memStore{rows: map[string]*search.Search{}, keys: map[string]string{"k-hs": "homestock", "k-hr": "hotrentals"}}
 	s := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), prometheus.NewRegistry())

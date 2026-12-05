@@ -74,6 +74,8 @@ type Estimator interface {
 type Sales interface {
 	Changes(ctx context.Context, after int64, limit int) ([]sold.Sale, error)
 	Get(ctx context.Context, keys []string) (map[string]sold.Sale, error)
+	OffMarketChanges(ctx context.Context, after int64, limit int) ([]sold.OffMarket, error)
+	HistoryChanges(ctx context.Context, after int64, limit int) ([]sold.Event, error)
 }
 
 // Game serves the weekly "Which sold for more?" pairs (game.Store).
@@ -93,7 +95,8 @@ type Server struct {
 	Estimator Estimator
 	// Game serves /v1/game/* to VOW sites (sold prices). nil disables it.
 	Game Game
-	// Sold serves /v1/sold/changes to VOW sites. nil disables it.
+	// Sold serves /v1/sold/changes, /v1/offmarket/changes and
+	// /v1/history/changes to VOW sites. nil disables them.
 	Sold Sales
 	// VOW answers /v1/vow/search from the VOW mirror (the market reports'
 	// questions); Photos answers /v1/vow/photos. nil disables each.
@@ -151,6 +154,8 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	if s.Sold != nil {
 		mux.Handle("GET /v1/sold/changes", s.auth("sold_changes", s.soldChanges))
 		mux.Handle("GET /v1/sold", s.auth("sold_get", s.soldGet))
+		mux.Handle("GET /v1/offmarket/changes", s.auth("offmarket_changes", s.offMarketChanges))
+		mux.Handle("GET /v1/history/changes", s.auth("history_changes", s.historyChanges))
 	}
 	if s.VOW != nil {
 		mux.Handle("POST /v1/vow/search", s.auth("vow_search", s.vowSearch))
@@ -350,25 +355,35 @@ func (s *Server) listingChanges(_ http.ResponseWriter, r *http.Request, _ string
 	return http.StatusOK, map[string]any{"listings": rows, "next": next, "more": len(rows) == limit}
 }
 
+// feedPage reads ?after=<seq>&limit=<n> (limit 1 to 1000, default 500) for
+// the VOW feeds. A non-zero status is the error to answer with.
+func (s *Server) feedPage(r *http.Request, site string) (after int64, limit int, status int, body any) {
+	if !s.VOWSites[site] {
+		return 0, 0, http.StatusForbidden, errBody("sold data is for VOW sites only")
+	}
+	q := r.URL.Query()
+	after, err := strconv.ParseInt(q.Get("after"), 10, 64)
+	if q.Get("after") != "" && (err != nil || after < 0) {
+		return 0, 0, http.StatusBadRequest, errBody("after must be a non-negative number")
+	}
+	limit = 500
+	if v := q.Get("limit"); v != "" {
+		if limit, err = strconv.Atoi(v); err != nil || limit < 1 || limit > 1000 {
+			return 0, 0, http.StatusBadRequest, errBody("limit must be 1 to 1000")
+		}
+	}
+	return after, limit, 0, nil
+}
+
 // soldChanges: GET /v1/sold/changes?after=<seq>&limit=<n>
 //
 // The sold archive (closed sales with price and dates) as a feed, for VOW
 // sites that show sold data to registered, signed-in clients. Same paging as
 // /v1/listings/changes: keep "next" and ask again while "more" is true.
 func (s *Server) soldChanges(_ http.ResponseWriter, r *http.Request, site string) (int, any) {
-	if !s.VOWSites[site] {
-		return http.StatusForbidden, errBody("sold data is for VOW sites only")
-	}
-	q := r.URL.Query()
-	after, err := strconv.ParseInt(q.Get("after"), 10, 64)
-	if q.Get("after") != "" && (err != nil || after < 0) {
-		return http.StatusBadRequest, errBody("after must be a non-negative number")
-	}
-	limit := 500
-	if v := q.Get("limit"); v != "" {
-		if limit, err = strconv.Atoi(v); err != nil || limit < 1 || limit > 1000 {
-			return http.StatusBadRequest, errBody("limit must be 1 to 1000")
-		}
+	after, limit, status, body := s.feedPage(r, site)
+	if status != 0 {
+		return status, body
 	}
 	rows, err := s.Sold.Changes(r.Context(), after, limit)
 	if err != nil {
@@ -380,6 +395,49 @@ func (s *Server) soldChanges(_ http.ResponseWriter, r *http.Request, site string
 		next = rows[n-1].Seq
 	}
 	return http.StatusOK, map[string]any{"sold": rows, "next": next, "more": len(rows) == limit}
+}
+
+// offMarketChanges: GET /v1/offmarket/changes?after=<seq>&limit=<n>
+//
+// For-sale listings that ended without selling (expired, terminated,
+// suspended) as a feed, for VOW sites. Same paging as /v1/sold/changes.
+func (s *Server) offMarketChanges(_ http.ResponseWriter, r *http.Request, site string) (int, any) {
+	after, limit, status, body := s.feedPage(r, site)
+	if status != 0 {
+		return status, body
+	}
+	rows, err := s.Sold.OffMarketChanges(r.Context(), after, limit)
+	if err != nil {
+		s.Log.Error("offmarket changes", "err", err)
+		return http.StatusInternalServerError, errBody("internal error")
+	}
+	next := after
+	if n := len(rows); n > 0 {
+		next = rows[n-1].Seq
+	}
+	return http.StatusOK, map[string]any{"offmarket": rows, "next": next, "more": len(rows) == limit}
+}
+
+// historyChanges: GET /v1/history/changes?after=<seq>&limit=<n>
+//
+// Every status and list-price change the VOW poller saw on a for-sale
+// listing (listing_history, from 2026-11), as a feed for VOW sites. Same
+// paging as /v1/sold/changes.
+func (s *Server) historyChanges(_ http.ResponseWriter, r *http.Request, site string) (int, any) {
+	after, limit, status, body := s.feedPage(r, site)
+	if status != 0 {
+		return status, body
+	}
+	rows, err := s.Sold.HistoryChanges(r.Context(), after, limit)
+	if err != nil {
+		s.Log.Error("history changes", "err", err)
+		return http.StatusInternalServerError, errBody("internal error")
+	}
+	next := after
+	if n := len(rows); n > 0 {
+		next = rows[n-1].Seq
+	}
+	return http.StatusOK, map[string]any{"history": rows, "next": next, "more": len(rows) == limit}
 }
 
 // soldGet: GET /v1/sold?keys=X1,X2 (at most 100)

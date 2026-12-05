@@ -365,3 +365,65 @@ func TestSoldFeedSeq(t *testing.T) {
 		t.Fatalf("get = %+v, %v", byKey, err)
 	}
 }
+
+func TestOffMarketAndHistoryFeedSeq(t *testing.T) {
+	ctx := context.Background()
+	pool := isolated(t)
+	rec := func(key, mls, mod string, price float64) map[string]any {
+		return map[string]any{"ListingKey": key, "ModificationTimestamp": mod, "StandardStatus": "Cancelled", "MlsStatus": mls,
+			"TransactionType": "For Sale", "CountyOrParish": "Ottawa", "PropertySubType": "Detached", "ListPrice": price,
+			"OriginalListPrice": 699000.0, "ListingContractDate": "2026-05-01", "DaysOnMarket": 45.0, "PriorMlsStatus": "New"}
+	}
+	a := &Archive{Kind: KindOffMarket, Pool: pool, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: time.Now, Feed: &pages{p: []reso.Page{
+		{Records: []map[string]any{rec("T1", "Terminated", "2026-06-15T00:00:00Z", 650000), rec("T2", "Terminated", "2026-06-15T00:00:00Z", 800000)}, More: true},
+		// A stale re-read of T1 (no new seq), then a correction of T2.
+		{Records: []map[string]any{rec("T1", "Terminated", "2026-06-01T00:00:00Z", 1)}, More: true},
+		{Records: []map[string]any{rec("T2", "Suspended", "2026-06-20T00:00:00Z", 790000)}},
+	}}}
+	if _, err := a.Step(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s := Sales{Pool: pool}
+	first, err := s.OffMarketChanges(ctx, 0, 10)
+	if err != nil || len(first) != 2 {
+		t.Fatalf("first = %+v, %v", first, err)
+	}
+	mark := first[1].Seq
+	for i := 0; i < 2; i++ {
+		if _, err := a.Step(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.OffMarketChanges(ctx, mark, 10)
+	if err != nil || len(got) != 1 || got[0].Key != "T2" || got[0].MlsStatus != "Suspended" || *got[0].ListPrice != 790000 || got[0].Seq <= mark {
+		t.Fatalf("after %d = %+v, %v", mark, got, err)
+	}
+	if got[0].ListDate == nil || *got[0].ListDate != "2026-05-01" || got[0].Record["ListingKey"] != "T2" {
+		t.Fatalf("row = %+v", got[0])
+	}
+	if _, ok := got[0].Record["PriorMlsStatus"]; ok {
+		t.Fatal("feed kept a valuation-only field")
+	}
+
+	// History: rows take a seq as they are inserted; a known lease is left out.
+	hist := func(key, at, mls string, price float64) {
+		if _, err := pool.Exec(ctx, `INSERT INTO listing_history (source, listing_key, at, standard_status, mls_status, list_price)
+			VALUES ('vow', $1, $2::timestamptz, 'Active', $3, $4)`, key, at, mls, price); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hist("H1", "2026-11-01T00:00:00Z", "New", 600000)
+	hist("H1", "2026-11-10T00:00:00Z", "Price Change", 580000)
+	hist("L1", "2026-11-02T00:00:00Z", "New", 2500)
+	if _, err := pool.Exec(ctx, `INSERT INTO source_listings (source, listing_key, content_hash, modified_at, present, listing)
+		VALUES ('vow', 'L1', 'h', now(), true, '{"transaction_type": "For Lease"}')`); err != nil {
+		t.Fatal(err)
+	}
+	ev, err := s.HistoryChanges(ctx, 0, 10)
+	if err != nil || len(ev) != 2 || ev[0].Key != "H1" || ev[1].MlsStatus != "Price Change" || *ev[1].ListPrice != 580000 || ev[1].Seq <= ev[0].Seq {
+		t.Fatalf("history = %+v, %v", ev, err)
+	}
+	if more, _ := s.HistoryChanges(ctx, ev[1].Seq, 10); len(more) != 0 {
+		t.Fatalf("history after the end = %+v", more)
+	}
+}
