@@ -165,7 +165,11 @@ class PipelineTest(unittest.TestCase):
               place("c", "Tim Hortons", "300", "Bank Street"),
               place("d", "Far Away Diner", "400", "Bank Street", lng=-75.69),  # ~800 m off the line
               place("e", "Plaza Sushi", "500", "Bank Street", unit="1"),
-              place("f", "Plaza Thai", "500", "Bank Street", unit="2")]
+              place("f", "Plaza Thai", "500", "Bank Street", unit="2"),
+              place("h", "Listed Bistro", "600", "Bank Street")]
+        listed = {"ListingKey": "X6", "StandardStatus": "Active", "MlsStatus": "Price Change", "BusinessType": ["Restaurant"],
+                  "UnparsedAddress": "600 Bank Street, Glebe, ON", "TransactionType": "For Sale", "ListPrice": 180000,
+                  "ExpirationDate": "2026-12-31", "ListOfficeName": "Other Realty"}
         m1 = [{"ListingKey": "X1", "StandardStatus": "Active", "MlsStatus": "Expired", "ExpirationDate": "2026-10-01",
                "BusinessType": food, "StreetNumber": "100", "StreetName": "Bank", "StreetSuffix": "St",
                "TransactionType": "For Sale", "ListPrice": 250000, "ListOfficeName": "Some Realty"},
@@ -174,7 +178,7 @@ class PipelineTest(unittest.TestCase):
               {"ListingKey": "X3", "StandardStatus": "Active", "MlsStatus": "New", "BusinessType": ["Professional Office"],
                "UnparsedAddress": "100 Bank Street, Glebe, ON"},
               {"ListingKey": "X4", "StandardStatus": "Active", "MlsStatus": "New", "BusinessType": food,
-               "UnparsedAddress": "900 Bank Street, Glebe, ON", "TransactionType": "For Sale"}]
+               "UnparsedAddress": "900 Bank Street, Glebe, ON", "TransactionType": "For Sale"}, listed]
         g = FakeGoogle(p1)
         rows, summary = self.run_farm(g, m1, "2026-12")
         self.assertNotIn("Tim Hortons", rows)
@@ -183,9 +187,16 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("HOT", rows["Mama's Kitchen"]["Tags"])
         self.assertIn("Resto-Farm, Bank St", rows["Mama's Kitchen"]["Tags"])
         self.assertEqual(rows["Pho Bank"]["Score"], "10")              # low rating
-        self.assertIn("WARM", rows["Plaza Sushi"]["Tags"])              # plaza: both units possible
+        # Listed: never in the CSV, only on the watch list with its expiry.
+        self.assertNotIn("Listed Bistro", rows)
+        self.assertNotIn("WARM", "".join(r["Tags"] for r in rows.values()))
+        self.assertIn("Listed now: watch, don't contact", summary)
+        self.assertIn("| 2026-12-31 | 600 Bank Street |", summary)
+        self.assertIn("900 Bank Street", summary)                       # listed, no restaurant matched: watch list
+        # Plaza: a unit is listed but which one is unclear, so both stay, with a warning.
+        self.assertIn("unit unclear", rows["Plaza Sushi"]["Notes"])
         self.assertIn("unit unclear", rows["Plaza Thai"]["Notes"])
-        self.assertIn("900 Bank Street", summary)                       # MLS listing with no restaurant
+        self.assertEqual(rows["Plaza Sushi"]["Score"], "0")
         self.assertIn("First run", summary)
         self.assertIn("nearby_enterprise", summary)
 
@@ -193,11 +204,18 @@ class PipelineTest(unittest.TestCase):
         p2 = [place("a", "Mama's Kitchen", "100", "Bank Street", count=101),
               place("b", "Pho Bank Express", "200", "Bank Street", rating=3.5, count=130),
               place("g", "Thai Express Plaza", "500", "Bank Street", unit="2"),
-              place("e", "Plaza Sushi", "500", "Bank Street", unit="1", status="CLOSED_TEMPORARILY")]
-        m2 = m1 + [{"ListingKey": "X5", "StandardStatus": "Active", "MlsStatus": "New", "BusinessType": food,
-                    "_gone": True, "_gone_at": "2026-12-20T00:00:00Z", "ExpirationDate": "2027-06-01",
-                    "UnparsedAddress": "200 Bank Street, Glebe, ON", "TransactionType": "For Sale"}]
+              place("e", "Plaza Sushi", "500", "Bank Street", unit="1", status="CLOSED_TEMPORARILY"),
+              place("h", "Listed Bistro", "600", "Bank Street")]
+        # Listed Bistro's listing ran out unsold and left the feed.
+        m2 = [m for m in m1 if m is not listed] + [
+            dict(listed, _gone=True, _gone_at="2027-01-01T08:00:00Z"),
+            {"ListingKey": "X5", "StandardStatus": "Active", "MlsStatus": "New", "BusinessType": food,
+             "_gone": True, "_gone_at": "2026-12-20T00:00:00Z", "ExpirationDate": "2027-06-01",
+             "UnparsedAddress": "200 Bank Street, Glebe, ON", "TransactionType": "For Sale"}]
         rows, summary = self.run_farm(FakeGoogle(p2), m2, "2027-01")
+        self.assertEqual(rows["Listed Bistro"]["Score"], "60")          # back in the CSV: expired 50 + quiet 10
+        self.assertIn("HOT", rows["Listed Bistro"]["Tags"])
+        self.assertIn("Expired", rows["Listed Bistro"]["Notes"])
         self.assertIn("quiet", rows["Mama's Kitchen"]["Notes"])
         self.assertEqual(rows["Mama's Kitchen"]["Score"], "60")
         self.assertIn("NEW_OWNER", rows["Thai Express Plaza"]["Tags"])

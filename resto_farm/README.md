@@ -55,7 +55,8 @@ Keys come only from the environment. Nothing writes, logs or caches them.
 |---|---:|---|
 | Expired, terminated, suspended or withdrawn MLS listing at this address in the last 24 months | +50 | The owner already tried to sell or lease and it didn't happen. This is the strongest sign, so the restaurant is tagged **HOT**. |
 | Same, but at a plaza address where the unit is unclear | +25 | Likely, but check which unit. Also tagged HOT. |
-| Listed right now (Active, New, Price Change, Extension, Conditional) | +10 | Tagged **WARM**. It's already listed with someone, so track it and be ready if the listing ends. |
+| Listed right now (Active, New, Price Change, Extension, Conditional) | held out | The owner is under a listing agreement with another brokerage and **must not be approached**. The restaurant is left out of the CSV and goes on the summary's watch list ("Listed now: watch, don't contact") with its expiry date. When the listing ends unsold, the next run scores it HOT and puts it back in the CSV. |
+| A unit at the same plaza address is listed, unit unclear | 0 | Stays in the CSV with a note to check it isn't this restaurant before contacting. |
 | Google: temporarily closed | +25 | Closures often come before a sale, or before a lease being given up. |
 | Rating under 3.8, or down 0.1+ since last run | +10 | A struggling business. |
 | At most 1 new Google review since last run | +10 | Few customers, or the owner has stopped caring. Needs two runs. |
@@ -66,8 +67,9 @@ Points add up to a maximum of 100. The weights are constants at the top of `scor
 Notes column says what it scored and why.
 
 CSV columns (Follow Up Boss import): `Name` (the business), `Address`, `Phone`,
-`Website`, `Tags` (`Resto-Farm`, the corridor, and HOT / WARM / NEW_OWNER),
-`Score`, `Notes`. Chains and permanently closed places are left out.
+`Website`, `Tags` (`Resto-Farm`, the corridor, and HOT / NEW_OWNER),
+`Score`, `Notes`. Chains, permanently closed places and **restaurants listed
+right now** are left out.
 
 ## Monthly changes
 

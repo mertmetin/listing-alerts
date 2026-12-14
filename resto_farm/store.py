@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS mls (
     run_id INTEGER NOT NULL, listing_key TEXT NOT NULL, source TEXT NOT NULL, signal TEXT, label TEXT,
     mls_status TEXT, transaction_type TEXT, business_type TEXT, business_name TEXT, address TEXT,
     addr_key TEXT, unit TEXT, corridor TEXT, list_price REAL, list_date TEXT, off_date TEXT, dom INTEGER,
-    brokerage TEXT, PRIMARY KEY (run_id, listing_key)
+    brokerage TEXT, expires TEXT, PRIMARY KEY (run_id, listing_key)
 );
 -- MLS-website exports, kept for every later run (PropTx has no such history).
 CREATE TABLE IF NOT EXISTS mls_imported (
@@ -89,7 +89,7 @@ class Store:
         self.db.executemany("""INSERT OR REPLACE INTO mls VALUES
             (:run_id, :listing_key, :source, :signal, :label, :mls_status, :transaction, :business_type,
              :business_name, :address, :addr_key, :unit, :corridor, :list_price, :list_date, :off_date, :dom,
-             :brokerage)""", [dict(m, run_id=run_id) for m in listings])
+             :brokerage, :expires)""", [dict(m, run_id=run_id) for m in listings])
         self.db.commit()
 
     def save_scores(self, run_id, scores):

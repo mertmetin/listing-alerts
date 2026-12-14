@@ -188,5 +188,5 @@ def normalize(rec, today=None):
         "business_name": rec.get("BusinessName") or "", "address": rec.get("UnparsedAddress") or "",
         "addr_key": key, "unit": unit, "street": street, "number": num,
         "list_price": rec.get("ListPrice"), "list_date": list_date, "off_date": off, "dom": dom,
-        "brokerage": rec.get("ListOfficeName") or "",
+        "brokerage": rec.get("ListOfficeName") or "", "expires": (rec.get("ExpirationDate") or "")[:10],
     }

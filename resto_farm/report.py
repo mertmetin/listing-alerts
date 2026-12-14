@@ -24,9 +24,10 @@ def _place(p):
     return f"{_cell(p['name'])}, {_cell(p['address'])}"
 
 
-def write_summary(path, *, month, dry_run, rows, diff, unmatched, usage, counts, prev_month, warnings):
+def write_summary(path, *, month, dry_run, rows, diff, watch, unmatched, usage, counts, prev_month, warnings):
     out = [f"# Restaurant farm, {month}{' (dry run)' if dry_run else ''}", ""]
-    out.append(f"{counts['places']} restaurants on the corridors; {counts['chains']} chains left out; "
+    out.append(f"{counts['places']} restaurants on the corridors ({counts['listed']} listed now, held out of the CSV); "
+               f"{counts['chains']} chains left out; "
                f"{counts['closed']} permanently closed; {counts['mls']} food-business MLS listings in Ottawa, "
                f"{counts['mls_on_corridors']} of them on the corridors.")
     out.append("")
@@ -69,6 +70,22 @@ def write_summary(path, *, month, dry_run, rows, diff, unmatched, usage, counts,
         out.append("No restaurant scored above 0 yet. Review and rating trends need two runs.")
     out.append("")
 
+    out += ["## Listed now: watch, don't contact", "",
+            "These owners are under a listing agreement with another brokerage, so they are not in the CSV. "
+            "If a listing ends unsold, the next run moves it to HOT.", ""]
+    if watch:
+        out += ["| Expires | Address | Status | Price | Days listed | Brokerage |", "|---|---|---|---:|---:|---|"]
+        for m in watch:
+            price = f"${m['list_price']:,.0f}" if m["list_price"] and m["list_price"] > 10 else "-"
+            name = f", {_cell(m['business_name'])}" if m["business_name"] else ""
+            out.append(f"| {m['expires'] or '?'} | {_cell(m['address'].split(',')[0])}{name} | "
+                       f"{_cell(m['mls_status'])}, {_cell(m['transaction'].replace('For ', '').lower())} | {price} | "
+                       f"{m['dom'] if m['dom'] is not None else '?'} | {_cell(m['brokerage'])} |")
+    else:
+        out.append("None.")
+    out.append("")
+
+    unmatched = [m for m in unmatched if m["signal"] != "WARM"]  # listed ones are in the watch list above
     if unmatched:
         out += ["## MLS listings on the corridors with no restaurant matched", "",
                 "Google may list the place under another address, or it may have closed. Worth a drive-by.", ""]

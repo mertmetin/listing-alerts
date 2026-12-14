@@ -6,7 +6,6 @@ from .mls import HOT, SOLD, WARM
 
 W_HOT = 50              # expired / terminated / suspended / withdrawn listing here (24 months)
 W_HOT_PLAZA = 25        # the same, at a plaza address where the unit can't tell which restaurant
-W_WARM = 10             # listed right now
 W_CLOSED_TEMP = 25      # Google: temporarily closed
 W_RATING = 10           # rating under LOW_RATING, or down since last run
 W_QUIET = 10            # almost no new reviews since last run
@@ -73,14 +72,21 @@ def score(place, matches, prev, occupants):
         where = " (same plaza, unit unclear: check)" if how == "plaza" else ""
         notes.append(f"+{w} MLS {m['label']}{where} {m['off_date'] or ''}: {m['transaction'].lower()}, "
                      f"{_money(m['list_price'])}, listed {m['list_date'] or '?'} with {m['brokerage'] or '?'}")
+    # Listed now: the owner is under a listing agreement with another
+    # brokerage, so they must not be approached. No points; the restaurant is
+    # held out of the mailing CSV and goes on the watch list until the
+    # listing ends (then it comes back as HOT if it ended unsold).
+    listed = False
     warm = [(m, how) for m, how in matches if m["signal"] == WARM]
-    if warm:
-        m, how = warm[0]
-        pts += W_WARM
-        flags.add("WARM")
-        where = " (same plaza, unit unclear)" if how == "plaza" else ""
-        notes.append(f"+{W_WARM} listed now{where}: {m['mls_status']}, {m['transaction'].lower()}, {_money(m['list_price'])}, "
-                     f"{m['dom'] if m['dom'] is not None else '?'} days, with {m['brokerage'] or '?'}")
+    sure = [m for m, how in warm if how != "plaza"]
+    if sure:
+        m = sure[0]
+        listed = True
+        notes.append(f"LISTED with {m['brokerage'] or '?'} until {m['expires'] or '?'}: do not contact while listed")
+    elif warm:
+        m = warm[0][0]
+        notes.append(f"a unit at this address is listed with {m['brokerage'] or '?'} (unit unclear): "
+                     f"check it isn't this restaurant before contacting")
     sold = [m for m, how in matches if m["signal"] == SOLD and how != "plaza"]
     if sold:
         flags.add("NEW_OWNER")
@@ -111,8 +117,8 @@ def score(place, matches, prev, occupants):
             flags.add("NEW_OWNER")
             notes.append("new at this address, was " + ", ".join(sorted(set(others.values()))))
 
-    tags += [t for t in ("HOT", "WARM", "NEW_OWNER") if t in flags]
-    return {"place_id": place["place_id"], "score": min(pts, 100), "tags": tags, "notes": notes,
+    tags += [t for t in ("HOT", "NEW_OWNER") if t in flags]
+    return {"place_id": place["place_id"], "score": min(pts, 100), "tags": tags, "notes": notes, "listed": listed,
             "mls_keys": sorted({m["listing_key"] for m, _ in matches})}
 
 

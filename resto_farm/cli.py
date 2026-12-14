@@ -201,12 +201,17 @@ def cmd_run(args):
     out_dir = DATA / "out"
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = f"restaurant_farm_{month}" + ("-dryrun" if args.dry_run else "")
-    report.write_csv(out_dir / f"{stem}.csv", scored)
+    # Listed restaurants never go in the CSV: their owners are under a listing
+    # agreement and must not be approached. They go on the watch list instead.
+    farm = [(p, s) for p, s in scored if not s["listed"]]
+    watch = sorted((m for m in listings if m["signal"] == mls.WARM and m["corridor"] in names),
+                   key=lambda m: (m["expires"] or "9999", m["address"]))
+    report.write_csv(out_dir / f"{stem}.csv", farm)
     report.write_summary(
-        out_dir / f"{stem}.md", month=month, dry_run=args.dry_run, rows=scored, diff=diff,
+        out_dir / f"{stem}.md", month=month, dry_run=args.dry_run, rows=farm, diff=diff, watch=watch,
         unmatched=[m for m in unmatched if m["corridor"] in names], usage=usage,
         prev_month=prev["month"] if prev else None, warnings=warnings,
-        counts={"places": len(live), "chains": sum(1 for p in rows.values() if p["chain"]),
+        counts={"places": len(live), "listed": len(scored) - len(farm), "chains": sum(1 for p in rows.values() if p["chain"]),
                 "closed": sum(1 for p in rows.values() if p["business_status"] == "CLOSED_PERMANENTLY"),
                 "mls": len(listings), "mls_on_corridors": sum(1 for m in listings if m["corridor"])})
     for sku, u in usage.items():
