@@ -21,6 +21,17 @@ jobs:
       - name: Test
         run: make test
 
+  resto-farm:
+    # The restaurant farm (resto_farm/): Python standard library only.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Test
+        run: python -m unittest discover -s resto_farm/tests -t .
+
   secrets:
     runs-on: ubuntu-latest
     steps:

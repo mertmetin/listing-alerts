@@ -34,6 +34,9 @@ var Fields = []string{
 	"UnparsedAddress", "StreetNumber", "StreetName", "StreetSuffix", "UnitNumber", "City", "CityRegion", "CountyOrParish",
 	"BedroomsTotal", "BathroomsTotalInteger", "AssociationFee", "TaxAnnualAmount", "PublicRemarks",
 	"InternetEntireListingDisplayYN", "OriginalEntryTimestamp", "ModificationTimestamp",
+	// Commercial listings (the restaurant farm, tools/resto_farm): what kind of
+	// business, its name, who lists it, and when the listing runs out.
+	"BusinessType", "BusinessName", "ListOfficeName", "ExpirationDate", "DaysOnMarket",
 }
 
 // Feed is the part of reso.Source the mirror uses.
@@ -112,7 +115,7 @@ func (m *Mirror) commit(ctx context.Context, rows []row, cur reso.Cursor) (int, 
 				ON CONFLICT (listing_key) DO UPDATE SET county = EXCLUDED.county,
 					standard_status = EXCLUDED.standard_status, transaction = EXCLUDED.transaction,
 					city_region = EXCLUDED.city_region, address = EXCLUDED.address, close_date = EXCLUDED.close_date,
-					modified_at = EXCLUDED.modified_at, record = EXCLUDED.record, gone = false, updated_at = now()
+					modified_at = EXCLUDED.modified_at, record = EXCLUDED.record, gone = false, gone_at = NULL, updated_at = now()
 				WHERE vow_listings.modified_at <= EXCLUDED.modified_at`,
 				r.key, r.county, r.status, r.transaction, r.region, r.address, r.closeDate, r.modified, r.record)
 			if err != nil {
@@ -166,16 +169,28 @@ func (m *Mirror) Step(ctx context.Context) (more, caughtUp bool, err error) {
 // listings is taken for a feed problem, not a mass removal.
 const MinKeepFraction = 0.5
 
-// Reconcile marks active listings the feed no longer lists as gone. A sale
-// or expiry arrives as a change; this is for listings that just disappear.
+// ReconcileStatuses are the listings Reconcile checks against the feed.
+// Residential sales and expiries arrive as changes, but PropTx's VOW feed
+// keeps no closed or expired commercial listings: those just disappear,
+// conditional sales included. gone_at is when the mirror noticed.
+var ReconcileStatuses = []string{"Active", "Active Under Contract"}
+
+// Reconcile marks listings the feed no longer lists as gone. A sale or
+// expiry normally arrives as a change; this is for listings that just
+// disappear (commercial ones always do).
 func (m *Mirror) Reconcile(ctx context.Context) (int, error) {
 	started := m.Now().UTC()
-	keys, err := m.Feed.Keys(ctx, "StandardStatus eq 'Active'")
+	conds := make([]string, len(ReconcileStatuses))
+	for i, s := range ReconcileStatuses {
+		conds[i] = "StandardStatus eq " + reso.Quote(s)
+	}
+	keys, err := m.Feed.Keys(ctx, strings.Join(conds, " or "))
 	if err != nil {
 		return 0, fmt.Errorf("active keys: %w", err)
 	}
 	var have int
-	if err := m.Pool.QueryRow(ctx, `SELECT count(*) FROM vow_listings WHERE standard_status = 'Active' AND NOT gone`).Scan(&have); err != nil {
+	if err := m.Pool.QueryRow(ctx, `SELECT count(*) FROM vow_listings WHERE standard_status = ANY($1) AND NOT gone`,
+		ReconcileStatuses).Scan(&have); err != nil {
 		return 0, err
 	}
 	if float64(len(keys)) < MinKeepFraction*float64(have) {
@@ -183,9 +198,9 @@ func (m *Mirror) Reconcile(ctx context.Context) (int, error) {
 	}
 	// Rows changed since the key list was read are left for the next round.
 	tag, err := m.Pool.Exec(ctx, `
-		UPDATE vow_listings SET gone = true, updated_at = now()
-		 WHERE standard_status = 'Active' AND NOT gone AND updated_at < $2 AND NOT (listing_key = ANY($1))`,
-		keys, started)
+		UPDATE vow_listings SET gone = true, gone_at = now(), updated_at = now()
+		 WHERE standard_status = ANY($3) AND NOT gone AND updated_at < $2 AND NOT (listing_key = ANY($1))`,
+		keys, started, ReconcileStatuses)
 	if err != nil {
 		return 0, err
 	}

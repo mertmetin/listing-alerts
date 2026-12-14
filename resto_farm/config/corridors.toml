@@ -1,0 +1,49 @@
+# Corridors to farm. Add one by copying a block.
+#
+# line:      points along the street (lat, lng), in order. Drop a pin every
+#            few hundred metres in Google Maps and copy the numbers.
+# streets:   the street's name, as it is written in addresses, without the
+#            type (Rd, Blvd, chemin ...). Used to put MLS listings on the
+#            corridor. French and English both work ("st joseph" also matches
+#            "boulevard Saint-Joseph").
+# numbers:   the civic numbers the corridor covers, [from, to].
+# max_offset_m (optional): how far from the line a restaurant may sit and
+#            still count (default below).
+#
+# The four below were drawn from the City of Ottawa address points.
+
+[defaults]
+circle_radius_m = 400   # each Places search circle
+circle_spacing_m = 500  # distance between circle centres along the line
+min_radius_m = 100      # a full circle (20 results) is split down to this
+max_offset_m = 150
+
+[[corridor]]
+name = "St. Joseph Blvd"
+streets = ["st joseph"]
+numbers = [1300, 3810]
+line = [[45.45306, -75.57126], [45.46045, -75.55813], [45.46277, -75.5406], [45.46634, -75.53528],
+        [45.46808, -75.53098], [45.46988, -75.52721], [45.47185, -75.52198], [45.47411, -75.51872],
+        [45.47666, -75.51401], [45.48351, -75.50289], [45.48812, -75.49314], [45.48811, -75.4832],
+        [45.48918, -75.47873]]
+
+[[corridor]]
+name = "Innes Rd"
+streets = ["innes"]
+numbers = [2900, 4700]
+line = [[45.43756, -75.54877], [45.4451, -75.53118], [45.44779, -75.52458], [45.44929, -75.51709],
+        [45.45273, -75.51165], [45.45845, -75.5004], [45.45897, -75.49468], [45.46176, -75.4835],
+        [45.4636, -75.47808]]
+
+[[corridor]]
+name = "Montreal Rd"
+streets = ["montreal"]
+numbers = [1, 430]
+line = [[45.43325, -75.67030], [45.43411, -75.66703], [45.43821, -75.65446], [45.43942, -75.653]]
+
+[[corridor]]
+name = "Bank St"
+streets = ["bank"]
+numbers = [530, 1400]
+line = [[45.41050, -75.69300], [45.40791, -75.69081], [45.40391, -75.68881], [45.39364, -75.68296],
+        [45.39031, -75.67941], [45.38342, -75.67206]]
