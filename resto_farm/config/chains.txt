@@ -1,0 +1,47 @@
+# Chains and franchises, one per line (case, accents and punctuation don't
+# matter). A restaurant whose name starts with one of these is left out.
+# Names found 3+ times across Ottawa are left out too, without being listed here.
+A&W
+Arby's
+Barburrito
+Booster Juice
+Boston Pizza
+Burger King
+Chipotle
+Chuck E. Cheese
+Cora
+Dairy Queen
+Domino's
+East Side Mario's
+Five Guys
+Freshii
+Gabriel Pizza
+Harvey's
+Jollibee
+KFC
+Kelsey's
+Little Caesars
+Mary Brown's
+McDonald's
+Montana's
+Mr. Sub
+Mucho Burrito
+Osmow's
+Panago
+Papa John's
+Pita Pit
+Pizza Hut
+Pizza Pizza
+Popeyes
+Quesada
+Red Lobster
+Second Cup
+Shawarma Palace
+St-Hubert
+Starbucks
+Subway
+Swiss Chalet
+The Keg
+Tim Hortons
+Wendy's
+Williams Fresh Cafe

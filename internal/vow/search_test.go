@@ -13,6 +13,7 @@ func TestValidate(t *testing.T) {
 		{Streets: []string{"Bank"}, County: "Ottawa", Status: "Closed", ClosedSince: "2026-06-01", Order: "CloseDate desc"},
 		{Regions: []string{"7902 - Bridlewood"}, Order: "ListPrice desc"},
 		{Keys: []string{"X12345678"}, Fields: []string{"ListingKey", "PublicRemarks"}},
+		{BusinessTypes: []string{"Restaurant", "Cafe"}, County: "Ottawa", PropertyType: "Commercial", IncludeGone: true},
 	}
 	for _, q := range ok {
 		if err := q.Validate(); err != nil {
@@ -27,6 +28,9 @@ func TestValidate(t *testing.T) {
 		{Streets: []string{"Bank"}, ClosedSince: "June"},
 		{Streets: []string{"Bank"}, ClosedSince: "2026-13-40"},
 		{Streets: []string{"Bank"}, Order: "ListPrice; drop table"},
+		{PropertyType: "Commercial"},        // no streets, regions, keys or business types
+		{BusinessTypes: []string{""}},       //
+		{BusinessTypes: make([]string, 51)}, //
 	}
 	for _, q := range bad {
 		if err := q.Validate(); err == nil {

@@ -29,6 +29,15 @@ type Query struct {
 	County      string `json:"county,omitempty"`
 	Status      string `json:"status,omitempty"`
 	Transaction string `json:"transaction,omitempty"`
+	// PropertyType is exact: "Commercial", "Residential Freehold", ...
+	PropertyType string `json:"property_type,omitempty"`
+	// BusinessTypes: the listing's BusinessType list holds any of these
+	// ("Restaurant", "Cafe", ...). Commercial listings only have one.
+	BusinessTypes []string `json:"business_types,omitempty"`
+	// IncludeGone also returns listings PropTx stopped sending (commercial
+	// listings that expired, ended or sold), each with "_gone": true and
+	// "_gone_at" (RFC 3339). Without it they are left out.
+	IncludeGone bool `json:"include_gone,omitempty"`
 	// ClosedSince: CloseDate on or after this day (YYYY-MM-DD).
 	ClosedSince string `json:"closed_since,omitempty"`
 	// Order is one of Orders; empty is by ListingKey.
@@ -59,8 +68,19 @@ var (
 
 // Validate reports what is wrong with q, in words a caller can act on.
 func (q Query) Validate() error {
-	if len(q.Streets)+len(q.Regions)+len(q.Keys) == 0 {
-		return errors.New("give streets, regions or keys")
+	if len(q.Streets)+len(q.Regions)+len(q.Keys)+len(q.BusinessTypes) == 0 {
+		return errors.New("give streets, regions, keys or business_types")
+	}
+	if len(q.BusinessTypes) > 50 {
+		return errors.New("at most 50 business_types")
+	}
+	for _, b := range q.BusinessTypes {
+		if b == "" || len(b) > 60 {
+			return errors.New("each business type must be 1 to 60 characters")
+		}
+	}
+	if len(q.PropertyType) > 60 {
+		return errors.New("property_type is at most 60 characters")
 	}
 	if len(q.Streets) > 100 || len(q.Regions) > 100 || len(q.Keys) > 500 {
 		return errors.New("at most 100 streets, 100 regions and 500 keys")
@@ -113,7 +133,10 @@ func (s Store) Search(ctx context.Context, q Query) (recs []map[string]any, trun
 	if err := q.Validate(); err != nil {
 		return nil, false, err
 	}
-	conds, args := []string{"NOT gone"}, []any{}
+	conds, args := []string{}, []any{}
+	if !q.IncludeGone {
+		conds = append(conds, "NOT gone")
+	}
 	arg := func(v any) string {
 		args = append(args, v)
 		return fmt.Sprintf("$%d", len(args))
@@ -140,10 +163,19 @@ func (s Store) Search(ctx context.Context, q Query) (recs []map[string]any, trun
 	if q.Transaction != "" {
 		conds = append(conds, "transaction = "+arg(q.Transaction))
 	}
+	if q.PropertyType != "" {
+		conds = append(conds, "record->>'PropertyType' = "+arg(q.PropertyType))
+	}
+	if len(q.BusinessTypes) > 0 {
+		conds = append(conds, "record->'BusinessType' ?| "+arg(q.BusinessTypes))
+	}
 	if q.ClosedSince != "" {
 		conds = append(conds, "close_date >= "+arg(q.ClosedSince)+"::date")
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT record FROM vow_listings WHERE `+strings.Join(conds, " AND ")+
+	if len(conds) == 0 {
+		conds = append(conds, "true")
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT record, gone, gone_at FROM vow_listings WHERE `+strings.Join(conds, " AND ")+
 		` ORDER BY `+Orders[q.Order]+fmt.Sprintf(` LIMIT %d`, MaxRows+1), args...)
 	if err != nil {
 		return nil, false, fmt.Errorf("vow search: %w", err)
@@ -152,7 +184,9 @@ func (s Store) Search(ctx context.Context, q Query) (recs []map[string]any, trun
 	recs = []map[string]any{}
 	for rows.Next() {
 		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
+		var gone bool
+		var goneAt *time.Time
+		if err := rows.Scan(&raw, &gone, &goneAt); err != nil {
 			return nil, false, err
 		}
 		var rec map[string]any
@@ -167,6 +201,12 @@ func (s Store) Search(ctx context.Context, q Query) (recs []map[string]any, trun
 				}
 			}
 			rec = only
+		}
+		if q.IncludeGone {
+			rec["_gone"] = gone
+			if goneAt != nil {
+				rec["_gone_at"] = goneAt.UTC().Format(time.RFC3339)
+			}
 		}
 		recs = append(recs, rec)
 	}

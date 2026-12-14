@@ -146,6 +146,33 @@ func TestMirrorAndSearch(t *testing.T) {
 	if got, _, _ := st.Search(ctx, Query{Streets: []string{"Bank"}, Status: "Active"}); len(got) != 0 {
 		t.Fatalf("gone listing still served: %s", keysOf(got))
 	}
+	// Commercial: restaurants by business type; a conditional sale that
+	// vanishes (PropTx keeps no closed commercial) is gone too, with a date.
+	f.p = []reso.Page{{Records: []map[string]any{
+		rec("C1", "2026-12-02T00:00:00Z", "Active", "For Sale", "3940 Innes Road, Ottawa, ON", map[string]any{"PropertyType": "Commercial", "BusinessType": []any{"Restaurant"}}),
+		rec("C2", "2026-12-02T00:00:00Z", "Active Under Contract", "For Sale", "2200 Montreal Road, Ottawa, ON", map[string]any{"PropertyType": "Commercial", "BusinessType": []any{"Cafe"}}),
+		rec("C3", "2026-12-02T00:00:00Z", "Active", "For Sale", "1 Office Park, Ottawa, ON", map[string]any{"PropertyType": "Commercial", "BusinessType": []any{"Professional Office"}}),
+	}, Next: inc}}
+	if _, _, err := m.Step(ctx); err != nil {
+		t.Fatal(err)
+	}
+	food := Query{BusinessTypes: []string{"Restaurant", "Cafe"}, PropertyType: "Commercial", IncludeGone: true}
+	if got, _, _ := st.Search(ctx, food); keysOf(got) != "C1,C2" || got[0]["_gone"] != false {
+		t.Fatalf("food = %v", got)
+	}
+	pool.Exec(ctx, `UPDATE vow_listings SET updated_at = now() - interval '1 hour'`)
+	f.keys = []string{"C1", "C3", "x1", "x2"}
+	if _, err := m.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, _, _ = st.Search(ctx, food)
+	if keysOf(got) != "C1,C2" || got[1]["_gone"] != true || got[1]["_gone_at"] == nil {
+		t.Fatalf("vanished conditional = %v", got)
+	}
+	if got, _, _ := st.Search(ctx, Query{BusinessTypes: []string{"Cafe"}}); len(got) != 0 {
+		t.Fatalf("gone listing served without include_gone: %s", keysOf(got))
+	}
+
 	// An empty key list is a feed problem, not every listing gone.
 	pool.Exec(ctx, `UPDATE vow_listings SET gone = false`)
 	f.keys = nil

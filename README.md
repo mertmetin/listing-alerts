@@ -134,6 +134,14 @@ call; `more: true` means another page is ready now.
 Run `make geodata` once to copy hotrentals.ca's Ontario address points (municipal open data) for geocoding, and
 `make matchbench` for the 1M-search benchmark.
 
+### Restaurant farm
+
+[`resto_farm/`](resto_farm/README.md) is a small Python tool on top of the VOW
+mirror: independent restaurants along a few Ottawa corridors (Google Places),
+scored monthly for signs the owner may sell or lease (expired or vanished
+commercial listings, temporary closures, falling ratings), written out as a
+CRM import CSV. `python -m resto_farm run`.
+
 ## Production
 
 One 4 GB VPS runs the whole stack with Docker Compose (`deploy/prod/compose.yaml`): a single Redpanda broker,
