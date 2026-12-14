@@ -17,6 +17,7 @@ import json
 import os
 import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta
 
@@ -60,6 +61,37 @@ def from_engine(url=None, key=None, opener=None):
     if data.get("truncated"):
         raise LookupError("the engine cut the answer short (over 5,000 listings)")
     return data.get("listings", [])
+
+
+def from_proptx_commercial(token, url="https://query.ampre.ca/odata", opener=None):
+    """Active and conditional Ottawa commercial listings straight from PropTx,
+    for the daily owner-sale check on the Mac (where the VOW token is in
+    Keychain). Two pages; a quarter second apart, like the engine's client."""
+    import time
+    out, last = [], ""
+    sel = ",".join(["ListingKey", "StandardStatus", "MlsStatus", "TransactionType", "BusinessType", "UnparsedAddress",
+                    "StreetNumber", "StreetName", "StreetSuffix", "UnitNumber", "ListPrice", "ListOfficeName"])
+    while True:
+        f = ("CountyOrParish eq 'Ottawa' and PropertyType eq 'Commercial' and "
+             "(StandardStatus eq 'Active' or StandardStatus eq 'Active Under Contract')")
+        if last:
+            f += f" and ListingKey gt '{last}'"
+        q = urllib.parse.urlencode({"$filter": f, "$select": sel, "$orderby": "ListingKey", "$top": 1000}).replace("+", "%20")
+        req = urllib.request.Request(f"{url}/Property?{q}", headers={
+            "Authorization": "Bearer " + token, "Accept": "application/json",
+            "User-Agent": "listing-alerts/1 (+https://github.com/mertmetin/listing-alerts)"})
+        try:
+            with (opener or urllib.request.urlopen)(req, timeout=60) as r:
+                rows = json.loads(r.read()).get("value", [])
+        except urllib.error.HTTPError as e:
+            raise LookupError(f"PropTx returned {e.code}")
+        except urllib.error.URLError as e:
+            raise LookupError(f"could not reach PropTx: {e.reason}")
+        out += rows
+        if len(rows) < 1000:
+            return out
+        last = rows[-1]["ListingKey"]
+        time.sleep(0.25)
 
 
 def from_json(path):

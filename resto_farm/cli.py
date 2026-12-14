@@ -7,6 +7,8 @@
   plan         circles and estimated Google calls per corridor; no API calls
   import-mls   load an MLS-website export (expired/terminated commercial,
                last 24 months) once; every later run uses it
+  fsbo         daily: new Ottawa restaurants for sale by their owners
+               (Kijiji), with realtor-, broker- and MLS-listed ones left out
 
 Nothing here sends email, mail or texts, or writes to Follow Up Boss.
 """
@@ -250,6 +252,28 @@ def cmd_import(args):
     return 0
 
 
+def cmd_fsbo(args):
+    """Daily: new Ottawa restaurants for sale by owner (Kijiji), not on MLS."""
+    from . import fsbo
+    DATA.mkdir(parents=True, exist_ok=True)
+    (DATA / "out").mkdir(exist_ok=True)
+    if args.mls_file:
+        records, source = mls.from_json(args.mls_file), args.mls_file
+    elif os.environ.get("PROPTX_VOW_TOKEN"):
+        records, source = mls.from_proptx_commercial(os.environ["PROPTX_VOW_TOKEN"]), "PropTx"
+    else:
+        raise SystemExit("Set PROPTX_VOW_TOKEN (or pass --mls-file): every ad is checked against MLS before it is shown.")
+    print(f"MLS: {len(records)} active Ottawa commercial listings from {source}")
+    new, again, represented, gone = fsbo.run(DATA / "fsbo_seen.json", records, pause=args.pause)
+    day = date.today().isoformat()
+    text = fsbo.summary(new, again, represented, gone, day)
+    path = DATA / "out" / f"fsbo_{day}.md"
+    path.write_text(text, encoding="utf-8")
+    print(f"NEW {len(new)}")
+    print(f"Wrote {path}")
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m resto_farm", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -268,10 +292,13 @@ def main(argv=None):
     sub.add_parser("plan", help="circles and estimated calls, no API calls")
     i = sub.add_parser("import-mls", help="load an MLS-website export once")
     i.add_argument("file")
+    f = sub.add_parser("fsbo", help="new Ottawa restaurants for sale by owner, not on MLS (daily)")
+    f.add_argument("--mls-file", help="PropTx records (.json/.jsonl) instead of asking PropTx")
+    f.add_argument("--pause", type=float, default=1.0, help="seconds between Kijiji pages (default 1)")
     args = ap.parse_args(argv)
     if args.cmd == "run" and args.month and len(args.month) != 7:
         ap.error("--month is YYYY-MM")
-    return {"run": cmd_run, "plan": cmd_plan, "import-mls": cmd_import}[args.cmd](args)
+    return {"run": cmd_run, "plan": cmd_plan, "import-mls": cmd_import, "fsbo": cmd_fsbo}[args.cmd](args)
 
 
 if __name__ == "__main__":

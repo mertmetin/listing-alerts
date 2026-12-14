@@ -233,5 +233,69 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("First run", summary)  # the dry run doesn't count as a previous run
 
 
+class FsboTest(unittest.TestCase):
+    """Owner sales on Kijiji: represented ads, MLS matches and non-businesses drop out."""
+
+    def page(self, listings, profiles=()):
+        state = {f"StandardListing:{l['id']}": l for l in listings}
+        state.update({f"StandardProfileV2:{p['id']}": p for p in profiles})
+        data = {"props": {"pageProps": {"__APOLLO_STATE__": state}}}
+        return f'<html><script id="__NEXT_DATA__" type="application/json">{json.dumps(data)}</script></html>'
+
+    def ad(self, i, title, desc, seller="FSBO", amount=None, where="Ottawa, ON"):
+        price = {"amount": amount * 100} if amount else {"type": "GIVE_AWAY"}
+        return {"id": str(i), "title": title, "description": desc, "url": f"https://www.kijiji.ca/v-x/ottawa/a/{i}",
+                "posterInfo": {"posterId": f"p{i}", "sellerType": seller}, "price": price, "status": "ACTIVE",
+                "location": {"address": where}, "activationDate": "2026-12-01T00:00:00Z", "metrics": {"views": 10}}
+
+    def test_only_unrepresented_restaurant_sales_once(self):
+        from resto_farm import fsbo
+        ads = [
+            self.ad(1, "ESTABLISHED PIZZERIA FOR SALE", "Golden Crust, 1730 Montréal Road. Dine-in seating, "
+                    "loyal customer base, lease 4 years. Asking Price: $85,000. No agents please."),
+            self.ad(2, "477 BANK STREET Ottawa, Ontario", "Turnkey bakery restaurant for sale, lease included.",
+                    seller="COMMERCIAL", amount=79000),
+            self.ad(3, "Restaurant for sale", "Turnkey restaurant, great rent. Call Jane, Some Realty brokerage."),
+            self.ad(4, "Shawarma restaurant for sale", "Turnkey shawarma, 931 Bank Street, established, great lease.",
+                    amount=150000),
+            self.ad(5, "Bar stools for sale", "3 bar stools for a restaurant or kitchen, for sale.", amount=60),
+            self.ad(6, "Takeout for sale", "Established takeout, loyal customers, rent $3,000. Asking $160,000.",
+                    amount=160000),
+        ]
+        search_html = self.page(ads)
+        details = {a["url"]: self.page([a], [{"id": f"p{a['id']}", "name": f"Owner {a['id']}", "userType": "FSBO"}])
+                   for a in ads}
+
+        def opener(req, timeout=None):
+            html = details.get(req.full_url, search_html)
+            return mock.MagicMock(__enter__=lambda s: io.BytesIO(html.encode()), __exit__=lambda *a: False)
+
+        mls_records = [
+            {"ListingKey": "M1", "UnparsedAddress": "931 Bank Street, Glebe, ON", "ListPrice": 160000.0,
+             "BusinessType": ["Restaurant"], "ListOfficeName": "Shaker Realty"},
+            {"ListingKey": "M2", "UnparsedAddress": "2 Far Away Road, Kanata, ON", "ListPrice": 160000.0,
+             "BusinessType": ["Restaurant"], "ListOfficeName": "Other Realty"},
+        ]
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(fsbo, "SEARCHES", ["s1"]):
+            state = Path(d) / "seen.json"
+            new, again, rep, gone = fsbo.run(state, mls_records, opener=opener, pause=0, log=lambda m: None)
+            self.assertEqual([a["id"] for a in new], ["1"])            # Golden Crust only
+            self.assertEqual(new[0]["price"], 85000)
+            self.assertEqual(rep, 4)  # business account, brokerage text, MLS address, MLS price
+            seen = json.loads(state.read_text())
+            self.assertIn("on MLS", seen["4"]["reason"])
+            self.assertIn("same asking price", seen["6"]["reason"])
+            self.assertNotIn("5", seen)                                # not a business
+            new, again, rep, gone = fsbo.run(state, mls_records, opener=opener, pause=0, log=lambda m: None)
+            self.assertEqual((new, [a["id"] for a in again]), ([], ["1"]))  # reported once, then "still up"
+            text = fsbo.summary(new, again, rep, gone, "2026-12-14")
+            self.assertIn("**0 new**", text)
+
+    def test_addresses_in_ad_text(self):
+        from resto_farm import fsbo
+        self.assertEqual(fsbo.addresses("Golden Crust, 1730 Montréal Road, Ottawa"), {"1730 montreal"})
+        self.assertIn("3940 innes", fsbo.addresses("at 3940 chemin Innes in Orléans"))
+
+
 if __name__ == "__main__":
     unittest.main()
