@@ -37,6 +37,7 @@ var Fields = []string{
 	// What an offer needs (the Next portal's address look-up fills Form 100 from these).
 	"PostalCode", "CrossStreet", "DirectionFaces", "LotWidth", "LotDepth", "LotSizeUnits", "LotIrregularities",
 	"TaxLegalDescription", "ListOfficeName", "Inclusions", "Exclusions", "RentalItems",
+	"TransactionBrokerCompensation", // co-operating commission, for Form 320
 }
 
 // Feed is the part of reso.Source the mirror uses.

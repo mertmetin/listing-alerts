@@ -12,7 +12,7 @@ func TestFieldsCoverOffers(t *testing.T) {
 		}
 		have[f] = true
 	}
-	for _, f := range []string{"TaxLegalDescription", "DirectionFaces", "LotWidth", "LotDepth", "LotSizeUnits",
+	for _, f := range []string{"TaxLegalDescription", "TransactionBrokerCompensation", "DirectionFaces", "LotWidth", "LotDepth", "LotSizeUnits",
 		"ListOfficeName", "Inclusions", "Exclusions", "RentalItems", "PostalCode"} {
 		if !have[f] {
 			t.Errorf("Fields is missing %s", f)
