@@ -34,6 +34,9 @@ var Fields = []string{
 	"UnparsedAddress", "StreetNumber", "StreetName", "StreetSuffix", "UnitNumber", "City", "CityRegion", "CountyOrParish",
 	"BedroomsTotal", "BathroomsTotalInteger", "AssociationFee", "TaxAnnualAmount", "PublicRemarks",
 	"InternetEntireListingDisplayYN", "OriginalEntryTimestamp", "ModificationTimestamp",
+	// What an offer needs (the Next portal's address look-up fills Form 100 from these).
+	"PostalCode", "CrossStreet", "DirectionFaces", "LotWidth", "LotDepth", "LotSizeUnits", "LotIrregularities",
+	"TaxLegalDescription", "ListOfficeName", "Inclusions", "Exclusions", "RentalItems",
 }
 
 // Feed is the part of reso.Source the mirror uses.
